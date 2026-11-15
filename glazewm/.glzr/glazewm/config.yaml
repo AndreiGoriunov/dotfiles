@@ -9,18 +9,16 @@ general:
   # script or launching another application.
   startup_commands:
     [
-      "shell-exec zebar",
-      'shell-exec %USERPROFILE%/.glzr/autotile/.venv/Scripts/pythonw.exe "%USERPROFILE%/.glzr/autotile/glaze_autotile.py"',
-      'shell-exec %USERPROFILE%/apps/tacky-borders/tacky-borders.exe',
+      'shell-exec --hide-window powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%USERPROFILE%/.glzr/glazewm/companions.ps1" -Action Start',
+      'shell-exec %USERPROFILE%/.glzr/autotile/.venv/Scripts/pythonw.exe "%USERPROFILE%/.glzr/autotile/glaze_autotile.py" --no-stats',
       "focus --workspace 1",
     ]
 
   # Commands to run just before the WM is shutdown.
-  # Example: The below command kills Zebar.
+  # Example: The below command stops companions launched by startup_commands.
   shutdown_commands:
     [
-      "shell-exec taskkill /IM zebar.exe /F",
-      "shell-exec taskkill /IM tacky-borders.exe /F",
+      'shell-exec --hide-window powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%USERPROFILE%/.glzr/glazewm/companions.ps1" -Action Stop',
       'shell-exec --hide-window powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%USERPROFILE%/.glzr/autotile/stop_autotile.ps1"',
     ]
 
@@ -67,10 +65,10 @@ gaps:
 
   # Gap between windows and the screen edge.
   outer_gap:
-    top: "55px"
-    right: "15px"
-    bottom: "15px"
-    left: "15px"
+    top: "45px"
+    right: "5px"
+    bottom: "5px"
+    left: "5px"
 
 window_effects:
   # Visual effects to apply to the focused window.
@@ -78,7 +76,7 @@ window_effects:
     # Highlight the window with a colored border.
     # ** Exclusive to Windows 11 due to API limitations.
     border:
-      enabled: true
+      enabled: false
       color: "#ffc2e4" # 9783c8 ffc2e4
 
     # Remove the title bar from the window's frame. Note that this can
@@ -176,7 +174,7 @@ window_rules:
         window_title: { regex: ".*? - Peek" }
       - window_process: { equals: "Lively" }
         window_class: { regex: "HwndWrapper" }
-      - window_title: { regex: ".*Palette.*|Command Palette" }
+      - window_process: { equals: "Microsoft.CmdPal.UI" }
       - window_process: { equals: "mstsc" } # Ignore remote app
       - window_title: { regex: ".*Windows 11 - Desktop.*" }
         window_process: { equals: "Citrix.DesktopViewer.App.exe" }
@@ -214,6 +212,7 @@ window_rules:
   - commands: ["move --workspace 2", "focus --workspace 2"]
     match:
       - window_process: { regex: "msedge|brave|chrome|thorium|firefox" }
+        window_class: { not_equals: "#32770" }
 
   # === 3 ===
   - commands: ["move --workspace 3", "focus --workspace 3"]

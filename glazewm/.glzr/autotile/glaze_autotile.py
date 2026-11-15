@@ -1,13 +1,21 @@
 import asyncio
 import json
+import logging
 import os
 import sys
 from dataclasses import dataclass
 from datetime import datetime
+from logging.handlers import RotatingFileHandler
 from typing import Any, Dict, List
 
 import websockets
 from websockets.protocol import State
+
+SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+STATS_PATH = os.path.join(SCRIPT_DIR, "auto_tiler_stats.json")
+ERROR_LOG_PATH = os.path.join(SCRIPT_DIR, "errors.log")
+
+logger = logging.getLogger("autotile")
 
 # ==============================================================================
 # Configuration and models
@@ -27,7 +35,6 @@ class Window:
     width: int
     height: int
     hasFocus: bool
-    tilingDirection: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict) -> "Window":
@@ -36,7 +43,6 @@ class Window:
             width=data.get("width", 0),
             height=data.get("height", 0),
             hasFocus=data.get("hasFocus", False),
-            tilingDirection=data.get("tilingDirection"),
         )
 
 
@@ -142,34 +148,34 @@ class AutoTilerApp:
         self.enable_stats = enable_stats
         self.client = GlazeWMClient(config["core"]["ws_uri"])
         self.workspace_states: Dict[str, set] = {}
-        self.window_directions: Dict[str, str] = {}
 
         # Initialize statistics.
         self.stats: Dict[str, Any] = {"total_guidance": 0}
-        if self.enable_stats and os.path.exists("auto_tiler_stats.json"):
+        if self.enable_stats and os.path.exists(STATS_PATH):
             try:
-                with open("auto_tiler_stats.json", "r") as f:
+                with open(STATS_PATH, "r") as f:
                     self.stats.update(json.load(f))
             except Exception:
-                pass
+                logger.exception("Failed to load stats from %s", STATS_PATH)
 
     def save_stats(self):
         """Persist statistics to a file."""
         if not self.enable_stats:
             return
         try:
-            with open("auto_tiler_stats.json", "w") as f:
+            with open(STATS_PATH, "w") as f:
                 json.dump(self.stats, f)
         except Exception:
-            pass
+            logger.exception("Failed to save stats to %s", STATS_PATH)
 
     async def run(self):
         try:
             debounce = self.config["core"]["debounce_delay_ms"] / 1000.0
+            last_error: str | None = None
             while True:
                 try:
                     await self.client.connect()
-                    self.window_directions.clear()
+                    last_error = None
                     for ev in (
                         "window_managed",
                         "focus_changed",
@@ -202,8 +208,13 @@ class AutoTilerApp:
                             while not self.client.event_queue.empty():
                                 self.client.event_queue.get_nowait()
                             await self._apply_guidance("event")
-                except Exception:
-                    pass
+                except Exception as e:
+                    # Reconnects retry every second; log each distinct error once
+                    # per outage instead of flooding the log while GlazeWM is down.
+                    error = repr(e)
+                    if error != last_error:
+                        logger.exception("AutoTile error; reconnecting")
+                        last_error = error
                 finally:
                     await self.client.close()
                 await asyncio.sleep(1.0)
@@ -245,11 +256,14 @@ class AutoTilerApp:
             )
             direction = "horizontal" if ratio > 1.0 else "vertical"
 
-            current_direction = focused_win.tilingDirection or self.window_directions.get(focused_win.id)
-            if current_direction != direction and await self.client.send_command(
-                f"set-tiling-direction {direction}"
+            # Ask GlazeWM for the real direction; a cached value goes stale when
+            # windows move or the direction is changed elsewhere.
+            current_direction = await self._query_tiling_direction()
+            if (
+                current_direction is not None
+                and current_direction != direction
+                and await self.client.send_command(f"set-tiling-direction {direction}")
             ):
-                self.window_directions[focused_win.id] = direction
                 if self.enable_stats:
                     # Update statistics while preserving legacy field names.
                     today = datetime.now().strftime("%Y-%m-%d")
@@ -275,8 +289,31 @@ class AutoTilerApp:
 
         self.workspace_states[ws.id] = current_ids
 
+    async def _query_tiling_direction(self) -> str | None:
+        res = await self.client.query("query tiling-direction")
+        if res.get("success") is not True:
+            return None
+        data = res.get("data")
+        if not isinstance(data, dict):
+            return None
+        direction = data.get("tilingDirection")
+        return direction if direction in ("horizontal", "vertical") else None
+
+
+def setup_logging(level: str):
+    handler = RotatingFileHandler(
+        ERROR_LOG_PATH, maxBytes=1_000_000, backupCount=1, encoding="utf-8"
+    )
+    handler.setLevel(logging.WARNING)
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    )
+    logger.addHandler(handler)
+    logger.setLevel(level)
+
 
 def main():
+    setup_logging(DEFAULT_CONFIG["core"]["log_level"])
     enable_stats = "--no-stats" not in sys.argv
     app = AutoTilerApp(DEFAULT_CONFIG, enable_stats=enable_stats)
     try:

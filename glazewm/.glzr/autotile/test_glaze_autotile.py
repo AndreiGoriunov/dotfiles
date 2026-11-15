@@ -1,5 +1,7 @@
 import asyncio
 import json
+import os
+import tempfile
 import unittest
 from unittest.mock import AsyncMock
 from unittest.mock import patch
@@ -42,6 +44,32 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
                 await app.run()
         self.assertEqual(app.client.connect.await_count, 2)
 
+    async def test_repeated_connection_error_logged_once(self):
+        app = AutoTilerApp(DEFAULT_CONFIG, enable_stats=False)
+        app.client.connect = AsyncMock(
+            side_effect=[OSError("offline"), OSError("offline"), asyncio.CancelledError()]
+        )
+        app.client.close = AsyncMock()
+        with patch("glaze_autotile.asyncio.sleep", new_callable=AsyncMock), \
+                patch("glaze_autotile.logger") as logger:
+            with self.assertRaises(asyncio.CancelledError):
+                await app.run()
+        logger.exception.assert_called_once()
+
+    def test_stats_saved_in_script_dir_regardless_of_cwd(self):
+        with tempfile.TemporaryDirectory() as script_dir, \
+                tempfile.TemporaryDirectory() as cwd:
+            stats_path = os.path.join(script_dir, "auto_tiler_stats.json")
+            old_cwd = os.getcwd()
+            os.chdir(cwd)
+            try:
+                with patch("glaze_autotile.STATS_PATH", stats_path):
+                    AutoTilerApp(DEFAULT_CONFIG, enable_stats=True).save_stats()
+            finally:
+                os.chdir(old_cwd)
+            self.assertTrue(os.path.exists(stats_path))
+            self.assertEqual(os.listdir(cwd), [])
+
     async def test_sequential_replies_and_malformed_event(self):
         client = GlazeWMClient("unused")
         socket = FakeSocket()
@@ -62,19 +90,36 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(client.event_queue.empty())
         await client.close()
 
-    async def test_rejected_command_is_not_counted_or_cached(self):
+    @staticmethod
+    def _make_app(real_direction):
         app = AutoTilerApp(DEFAULT_CONFIG, enable_stats=False)
-        app.client.query = AsyncMock(return_value={"data": {"workspaces": [{
+        workspaces = {"success": True, "data": {"workspaces": [{
             "id": "ws", "name": "one", "hasFocus": True,
             "children": [{"type": "window", "state": {"type": "tiling"},
                           "id": "win", "width": 800, "height": 400,
-                          "hasFocus": True, "tilingDirection": "vertical"}],
-        }]}})
+                          "hasFocus": True}],
+        }]}}
+        direction = {"success": True, "data": {"tilingDirection": real_direction}}
+        app.client.query = AsyncMock(
+            side_effect=lambda q: direction if q == "query tiling-direction" else workspaces
+        )
+        app.client.send_command = AsyncMock(return_value=True)
+        return app
+
+    async def test_uses_real_direction_from_glazewm(self):
+        app = self._make_app("horizontal")
+        await app._apply_guidance("event")
+        app.client.send_command.assert_not_awaited()
+
+        app = self._make_app("vertical")
+        await app._apply_guidance("event")
+        app.client.send_command.assert_awaited_once_with("set-tiling-direction horizontal")
+
+    async def test_rejected_command_is_retried(self):
+        app = self._make_app("vertical")
         app.client.send_command = AsyncMock(side_effect=[False, True])
         await app._apply_guidance("event")
-        self.assertNotIn("win", app.window_directions)
         await app._apply_guidance("event")
-        self.assertEqual(app.window_directions["win"], "horizontal")
         self.assertEqual(app.client.send_command.await_count, 2)
 
 

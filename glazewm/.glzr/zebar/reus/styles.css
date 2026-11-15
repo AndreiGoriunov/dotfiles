@@ -4,13 +4,42 @@
  */
 @import 'https://www.nerdfonts.com/assets/css/webfont.css';
 
+:root {
+  /* Must match the preset height in zpack.json; with-glazewm.html reads this value. */
+  --bar-height: 40px;
+  --icon-size: 15px;
+
+  /* Theme palette. Theme files override only these. */
+  --bg: linear-gradient(rgb(0 0 0 / 90%), rgb(5 2 20 / 85%));
+  --bg-elevated: linear-gradient(rgb(5 2 20 / 96%), rgb(0 0 0 / 94%));
+  --fg: rgb(255 255 255 / 90%);
+  --fg-muted: rgb(255 255 255 / 60%);
+  --fg-subtle: rgb(255 255 255 / 50%);
+  --primary: rgb(75 115 255 / 80%);
+  --secondary: rgb(115 130 175 / 95%);
+  --accent: rgb(75 114 255 / 40%);
+  --surface: rgb(255 255 255 / 5%);
+  --surface-hover: rgb(255 255 255 / 10%);
+  --surface-active: rgb(255 255 255 / 15%);
+  --border: rgb(255 255 255 / 8%);
+  --danger: #900029;
+  --danger-strong: #b0003a;
+}
+
 i {
-  color: rgb(115 130 175 / 95%);
+  color: var(--secondary);
   margin-right: 7px;
 }
 
+/* Status icons (network, RAM, CPU, battery, weather). */
+.right i {
+  font-size: var(--icon-size);
+  vertical-align: middle;
+}
+
 body {
-  color: rgb(255 255 255 / 90%);
+  margin: 0;
+  color: var(--fg);
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-size: 12px;
   overflow: hidden;
@@ -23,23 +52,26 @@ p {
   user-select: none;
 }
 
+/* Buttons don't inherit the page font by default. */
+button {
+  font-family: inherit;
+}
+
 html,
 body,
 #root {
   height: 100%;
 }
 
-#root {
-  border-bottom: 1px solid rgb(255 255 255 / 5%);
-  background: linear-gradient(rgb(0 0 0 / 90%), rgb(5 2 20 / 85%));
-}
-
 .app {
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
   align-items: center;
-  height: 100%;
+  height: var(--bar-height);
   padding: 4px 1.5vw;
+  border-bottom: 1px solid var(--surface);
+  background: var(--bg);
 }
 
 .left,
@@ -53,15 +85,29 @@ body,
   justify-self: center;
 }
 
+.time {
+  font-size: 0.9rem;
+}
+
+.time-container {
+  background: var(--accent);
+  padding: 2px 4px;
+  border-radius: 2px;
+}
+
+.date {
+  margin-left: 20px;
+}
+
 .right {
   justify-self: end;
 }
 
 .logo,
 .binding-mode,
-.tiling-direction,
 .paused-button,
 .network,
+.disk,
 .memory,
 .cpu,
 .battery {
@@ -74,29 +120,28 @@ body,
 }
 
 .workspace {
-  background: rgb(255 255 255 / 5%);
+  background: var(--surface);
   margin-right: 4px;
   padding: 4px 8px;
-  color: rgb(255 255 255 / 90%);
+  color: var(--fg);
   border: none;
   border-radius: 2px;
   cursor: pointer;
 
   &.displayed {
-    background: rgb(255 255 255 / 15%);
+    background: var(--surface-active);
   }
 
   &.focused,
   &:hover {
-    background: rgb(75 115 255 / 50%);
+    background: var(--accent);
   }
 }
 
 .binding-mode,
-.tiling-direction,
 .paused-button {
-  background: rgb(255 255 255 / 15%);
-  color: rgb(255 255 255 / 90%);
+  background: var(--surface-active);
+  color: var(--fg);
   border-radius: 2px;
   line-height: 1;
   padding: 4px 8px;
@@ -109,7 +154,7 @@ body,
 }
 
 .cpu .high-usage {
-  color: #900029;
+  color: var(--danger);
 }
 
 .battery {
@@ -121,4 +166,212 @@ body,
   font-size: 7px;
   left: -8px;
   top: 3px;
+}
+
+.expandable {
+  padding: 2px 4px;
+  margin-left: -4px;
+  border-radius: 2px;
+
+  &,
+  & * {
+    cursor: pointer;
+  }
+
+  &:hover,
+  &.open {
+    background: var(--surface-hover);
+  }
+}
+
+.bar-action {
+  padding: 2px 4px;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font-size: inherit;
+}
+
+.date.bar-action {
+  margin-left: 16px;
+}
+
+.dropdown-backdrop {
+  position: fixed;
+  inset: var(--bar-height) 0 0 0;
+}
+
+.dropdown {
+  position: fixed;
+  top: calc(var(--bar-height) + 4px);
+  box-sizing: border-box;
+  min-width: 240px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-elevated);
+}
+
+.dropdown-header {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  color: var(--fg-muted);
+}
+
+.dropdown-empty {
+  color: var(--fg-subtle);
+}
+
+.dropdown-error {
+  max-width: 360px;
+  margin-bottom: 8px;
+  color: var(--danger-strong);
+  white-space: pre-wrap;
+}
+
+.meter {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--primary);
+  transition: width 0.4s ease;
+
+  &.high-usage {
+    background: var(--danger-strong);
+  }
+}
+
+.memory-meter {
+  height: 10px;
+  margin-bottom: 6px;
+}
+
+.memory-values,
+.disk-values {
+  display: flex;
+  justify-content: space-between;
+}
+
+.disk-values {
+  gap: 16px;
+}
+
+.disk-value {
+  display: grid;
+  gap: 2px;
+
+  &:last-child {
+    text-align: right;
+  }
+}
+
+.disk-value-label {
+  color: var(--fg-muted);
+}
+
+.disk-list {
+  display: grid;
+  gap: 12px;
+}
+
+.disk-item + .disk-item {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.disk-meter {
+  margin-bottom: 6px;
+}
+
+.disk-meta {
+  margin-top: 4px;
+  color: var(--fg-subtle);
+  font-size: 0.9em;
+}
+
+.network-details {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 16px;
+}
+
+.network-details span:nth-child(even) {
+  text-align: right;
+}
+
+.calendar {
+  min-width: 240px;
+}
+
+.calendar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.calendar-header button {
+  width: 28px;
+  padding: 4px;
+  border: 0;
+  border-radius: 2px;
+  color: var(--fg);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.calendar-header button:hover {
+  background: var(--surface-hover);
+}
+
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  text-align: center;
+}
+
+.calendar-weekday,
+.calendar-day {
+  padding: 5px 2px;
+}
+
+.calendar-weekday {
+  color: var(--fg-subtle);
+}
+
+.calendar-day.today {
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.cores {
+  display: grid;
+  gap: 5px 16px;
+
+  &.two-columns {
+    grid-template-columns: 1fr 1fr;
+    min-width: 380px;
+  }
+}
+
+.core {
+  display: grid;
+  grid-template-columns: 3ch 1fr 4ch;
+  align-items: center;
+  gap: 8px;
+}
+
+.core-label {
+  color: var(--secondary);
+}
+
+.core-value {
+  text-align: right;
 }

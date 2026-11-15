@@ -26,6 +26,10 @@ execution-policy bypass so Windows PowerShell can run the helper without changin
 the system policy. Restart GlazeWM after setup; reloading its config does not run startup
 commands. Shutdown forcibly stops AutoTile, so unsaved statistics may be lost.
 
+The startup command passes `--no-stats`; remove it to record switch counts in
+`auto_tiler_stats.json`. Warnings and errors go to `errors.log` (rotated at
+1 MB). Both files live next to `glaze_autotile.py` and are git-ignored.
+
 Preview or run the shutdown helper from the dotfiles repo root:
 
 ```powershell

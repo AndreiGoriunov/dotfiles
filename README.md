@@ -2,13 +2,17 @@
 
 Personal dotfiles managed with GNU Stow.
 
+[Prerequisites](prerequisits.md)
+
 ## Layout
 
 Each top-level directory is a Stow package. Run commands from this repo root and
 target `$HOME`.
 
+- `agents` - AI coding agents config: instructions, skills, agents
+- `pwsh` - PowerShell config and scripts
+- `windows-terminal` - Windows Terminal config
 - `zsh` - Zsh and Oh My Zsh config
-- `codex` - Codex config and agent instructions
 - `aerospace` - macOS-only Aerospace config
 - `glazewm` - Windows-only GlazeWM and Zebar config
 
@@ -18,13 +22,13 @@ Preview first. This shows what Stow would create, skip, or complain about
 without changing anything:
 
 ```sh
-stow --simulate --verbose --target "$HOME" zsh codex
+stow --simulate --verbose --target "$HOME" zsh
 ```
 
 Link common config:
 
 ```sh
-stow --target "$HOME" zsh codex
+stow --target "$HOME" zsh
 ```
 
 Link platform-specific config:
@@ -114,30 +118,10 @@ stow --target "$HOME" -D aerospace
 .\stow-win.ps1 --target "$HOME" -D glazewm
 ```
 
-For AutoTile setup and commands, see [its README](glazewm/.glzr/autotile/README.md).
+Package-specific docs live in each package's top-level `README.md`, which Stow
+does not link:
 
-## GlazeWM Profiles
-
-Keep GlazeWM configs in one package under `.glzr/glazewm/`, such as:
-
-```text
-config.yaml
-config-work.yaml
-config-personal.yaml
-```
-
-Use `GLAZEWM_CONFIG_PATH` to choose the default config:
-
-```powershell
-[Environment]::SetEnvironmentVariable("GLAZEWM_CONFIG_PATH", "$HOME\.glzr\glazewm\config-work.yaml", "User")
-```
-
-Restart GlazeWM after changing the environment variable. To test a config
-without changing the default, pass it at startup:
-
-```powershell
-glazewm.exe start --config="C:\path\to\config-work.yaml"
-```
+- [glazewm](glazewm/README.md) - GlazeWM profiles, Zebar, tacky-borders, AutoTile
 
 ## Notes
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://github.com/glzr-io/zebar/raw/v3.1.1/resources/zpack-schema.json",
   "name": "reus",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "description": "",
   "tags": [],
   "previewImages": [],
@@ -19,11 +19,16 @@
         "**/**"
       ],
       "caching": {
-        "defaultDuration": 604800, 
+        "defaultDuration": 604800,
         "rules": []
       },
       "privileges": {
-        "shellCommands": []
+        "shellCommands": [
+          {
+            "program": "powershell",
+            "argsRegex": "^-NoProfile -NonInteractive -Command 1\\.\\.300\\|%\\{\\(Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor\\|%\\{\\$_\\.Name\\+'='\\+\\$_\\.PercentProcessorTime\\}\\) -join ' ';sleep 1\\}$"
+          }
+        ]
       },
       "presets": [
         {

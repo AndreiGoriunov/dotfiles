@@ -1,0 +1,16 @@
+/* Cold purple matched to tacky-borders; load after styles.css. Keeps the base --bg. */
+:root {
+  --bg-elevated: rgb(31 31 56 / 99%);
+  --fg: #eceefd;
+  --fg-muted: #b8bce4;
+  --fg-subtle: #9da2d2;
+  --primary: #8f8cf2;
+  --secondary: #a9adf0;
+  --accent: rgb(117 99 197 / 50%);
+  --surface: rgb(156 160 230 / 7%);
+  --surface-hover: rgb(156 160 230 / 12%);
+  --surface-active: rgb(156 160 230 / 18%);
+  --border: rgb(156 160 230 / 16%);
+  --danger: #ff93a3;
+  --danger-strong: #fb7185;
+}

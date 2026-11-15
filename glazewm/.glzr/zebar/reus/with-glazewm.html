@@ -7,25 +7,12 @@
 
     <!-- Custom styles. -->
     <link rel="stylesheet" type="text/css" href="./styles.css" />
+    <!-- Optional color theme; remove to use the default palette. -->
+    <link rel="stylesheet" type="text/css" href="./purple-theme.css" />
 
     <!-- Allows React to be run buildless via "text/babel" script below. -->
     <script src="https://unpkg.com/@babel/standalone@7.25.6/babel.min.js"
         integrity="sha256-aS0B0wnsaDByLfE16h4MDCP1fQFccysd1YWOcV+gbBo=" crossorigin="anonymous"></script>
-    <style>
-        .time {
-            font-size: 0.9rem;
-        }
-
-        .date {
-            margin-left: 20px;
-        }
-
-        .time-container {
-            background: rgb(75 115 255 / 50%);
-            padding: 2px 4px;
-            border-radius: 2px;
-        }
-    </style>
 </head>
 
 <body>
@@ -35,29 +22,381 @@
         import React, {
             useState,
             useEffect,
-        } from 'https://esm.sh/react@18?dev';
-        import { createRoot } from 'https://esm.sh/react-dom@18/client?dev';
-        import * as zebar from 'https://esm.sh/zebar@2';
+            useRef,
+        } from 'https://esm.sh/react@18';
+        import { createRoot } from 'https://esm.sh/react-dom@18/client';
+        // Keep in sync with the installed Zebar major version.
+        import * as zebar from 'https://esm.sh/zebar@3';
+
+        // Read from --bar-height in styles.css, which must match the preset height in zpack.json.
+        const BAR_HEIGHT =
+            parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bar-height')) || 40;
+        const DROPDOWN_MARGIN = 8;
+
+        // Must match the powershell argsRegex in zpack.json. Exits after 300 samples so an orphaned process can't run forever.
+        const CPU_SAMPLER =
+            "1..300|%{(Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor|%{$_.Name+'='+$_.PercentProcessorTime}) -join ' ';sleep 1}";
+
+        const widget = zebar.currentWidget();
 
         const providers = zebar.createProviderGroup({
             network: { type: 'network' },
             glazewm: { type: 'glazewm' },
             cpu: { type: 'cpu' },
+            disk: { type: 'disk', refreshInterval: 60000 },
             date: { type: 'date', formatting: 'EEE d MMM' },
             time: { type: 'date', formatting: 'HH:mm' },
             battery: { type: 'battery' },
-            memory: { type: 'memory' },
+            // Shared by the bar and the RAM dropdown.
+            memory: { type: 'memory', refreshInterval: 2000 },
             weather: { type: 'weather' },
         });
 
         createRoot(document.getElementById('root')).render(<App />);
 
+        // Older zebar clients expose the Tauri window as `window.tauri` instead of `tauriWindow`.
+        const tauriWindow = widget.tauriWindow ?? widget.window.tauri;
+
+        // Serialized so a quick open/close can't leave the window stuck at the wrong height.
+        let windowQueue = Promise.resolve();
+
+        function updateWindow(height, onTop) {
+            windowQueue = windowQueue
+                .then(async () => {
+                    const [size, scale] = await Promise.all([
+                        tauriWindow.innerSize(),
+                        tauriWindow.scaleFactor(),
+                    ]);
+                    await tauriWindow.setSize({
+                        type: 'Physical',
+                        width: size.width,
+                        height: Math.round(height * scale),
+                    });
+                    if (onTop !== undefined) await tauriWindow.setAlwaysOnTop(onTop);
+                })
+                .catch(err => console.error('Failed to update widget window', err));
+        }
+
+        // The zebar client's `kill()` sends `processId`, but the desktop command expects `pid`.
+        function killProcess(process) {
+            return window.__TAURI_INTERNALS__
+                .invoke('shell_kill', { pid: process.processId })
+                .catch(err => console.error('Failed to kill process', err));
+        }
+
+        function formatGb(bytes) {
+            return (bytes / 1024 ** 3).toFixed(1);
+        }
+
+        function getDiskUsage(disk) {
+            if (disk.totalSpace.bytes <= 0) return 0;
+            return Math.min(
+                100,
+                Math.max(0, (1 - disk.availableSpace.bytes / disk.totalSpace.bytes) * 100),
+            );
+        }
+
+        function formatRate(measure) {
+            return `${measure.iecValue.toFixed(1)} ${measure.iecUnit}/s`;
+        }
+
+        function parseCores(line) {
+            return line
+                .split(' ')
+                .map(pair => pair.split('='))
+                .map(([name, value]) => ({ id: Number(name), usage: Number(value) }))
+                .filter(core => Number.isInteger(core.id) && !Number.isNaN(core.usage))
+                .sort((a, b) => a.id - b.id);
+        }
+
+        function Meter({ percent, className = '' }) {
+            return (
+                <div className={`meter ${className}`}>
+                    <div
+                        className={`meter-fill ${percent > 85 ? 'high-usage' : ''}`}
+                        style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
+                    ></div>
+                </div>
+            );
+        }
+
+        function Dropdown({ right, onClose, children }) {
+            const ref = useRef(null);
+
+            useEffect(() => {
+                const dropdownEl = ref.current;
+                let onTop = true;
+                const observer = new ResizeObserver(() => {
+                    updateWindow(
+                        dropdownEl.getBoundingClientRect().bottom + DROPDOWN_MARGIN,
+                        onTop || undefined,
+                    );
+                    onTop = false;
+                });
+                observer.observe(dropdownEl);
+
+                const onKeyDown = event => event.key === 'Escape' && onClose();
+                window.addEventListener('keydown', onKeyDown);
+                window.addEventListener('blur', onClose);
+
+                return () => {
+                    observer.disconnect();
+                    window.removeEventListener('keydown', onKeyDown);
+                    window.removeEventListener('blur', onClose);
+                    updateWindow(BAR_HEIGHT, false);
+                };
+            }, []);
+
+            return (
+                <>
+                    <div className="dropdown-backdrop" onClick={onClose}></div>
+                    <div
+                        className="dropdown"
+                        ref={ref}
+                        style={{ right: Math.max(DROPDOWN_MARGIN, right) }}
+                    >
+                        {children}
+                    </div>
+                </>
+            );
+        }
+
+        function MemoryDetails({ memory }) {
+            if (!memory) {
+                return <div className="dropdown-empty">Loading…</div>;
+            }
+
+            return (
+                <>
+                    <div className="dropdown-header">
+                        <span>RAM</span>
+                        <span>{Math.round(memory.usage)}%</span>
+                    </div>
+                    <Meter percent={memory.usage} className="memory-meter" />
+                    <div className="memory-values">
+                        <span>{formatGb(memory.usedMemory)} GB used</span>
+                        <span>{formatGb(memory.totalMemory)} GB total</span>
+                    </div>
+                </>
+            );
+        }
+
+        function DiskDetails({ disks }) {
+            if (!disks) {
+                return <div className="dropdown-empty">Loading…</div>;
+            }
+            if (!disks.length) {
+                return <div className="dropdown-empty">No disks found.</div>;
+            }
+
+            return (
+                <div className="disk-list">
+                    {disks.map(disk => {
+                        const usage = getDiskUsage(disk);
+                        const usedSpace = disk.totalSpace.bytes - disk.availableSpace.bytes;
+                        return (
+                            <div className="disk-item" key={disk.mountPoint}>
+                                <div className="dropdown-header">
+                                    <span>{disk.name || disk.mountPoint} · {formatGb(disk.totalSpace.bytes)} GB</span>
+                                    <span>{Math.round(usage)}%</span>
+                                </div>
+                                <Meter percent={usage} className="disk-meter" />
+                                <div className="disk-values">
+                                    <div className="disk-value">
+                                        <span>{formatGb(usedSpace)} GB</span>
+                                        <span className="disk-value-label">Used</span>
+                                    </div>
+                                    <div className="disk-value">
+                                        <span>{formatGb(disk.availableSpace.bytes)} GB</span>
+                                        <span className="disk-value-label">Free</span>
+                                    </div>
+                                </div>
+                                <div className="disk-meta">
+                                    {disk.mountPoint} · {disk.fileSystem || 'Unknown file system'}
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
+            );
+        }
+
+        function NetworkDetails({ traffic }) {
+            if (!traffic) {
+                return <div className="dropdown-empty">Network traffic unavailable.</div>;
+            }
+
+            return (
+                <>
+                    <div className="dropdown-header">
+                        <span>Network throughput</span>
+                    </div>
+                    <div className="network-details">
+                        <span>↓ Receive</span>
+                        <span>{formatRate(traffic.received)}</span>
+                        <span>↑ Transmit</span>
+                        <span>{formatRate(traffic.transmitted)}</span>
+                    </div>
+                </>
+            );
+        }
+
+        function CalendarDetails() {
+            const [month, setMonth] = useState(() => {
+                const today = new Date();
+                return new Date(today.getFullYear(), today.getMonth(), 1);
+            });
+            const today = new Date();
+            const year = month.getFullYear();
+            const monthIndex = month.getMonth();
+            const firstWeekday = (new Date(year, monthIndex, 1).getDay() + 6) % 7;
+            const dayCount = new Date(year, monthIndex + 1, 0).getDate();
+            const days = [
+                ...Array(firstWeekday).fill(null),
+                ...Array.from({ length: dayCount }, (_, index) => index + 1),
+            ];
+            const monthLabel = new Intl.DateTimeFormat(undefined, {
+                month: 'long',
+                year: 'numeric',
+            }).format(month);
+
+            function changeMonth(offset) {
+                setMonth(current => new Date(current.getFullYear(), current.getMonth() + offset, 1));
+            }
+
+            return (
+                <div className="calendar">
+                    <div className="calendar-header">
+                        <button type="button" onClick={() => changeMonth(-1)} aria-label="Previous month">‹</button>
+                        <span>{monthLabel}</span>
+                        <button type="button" onClick={() => changeMonth(1)} aria-label="Next month">›</button>
+                    </div>
+                    <div className="calendar-grid">
+                        {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => (
+                            <span className="calendar-weekday" key={day}>{day}</span>
+                        ))}
+                        {days.map((day, index) => (
+                            <span
+                                className={`calendar-day ${day && year === today.getFullYear() && monthIndex === today.getMonth() && day === today.getDate() ? 'today' : ''}`}
+                                key={day ?? `empty-${index}`}
+                            >
+                                {day}
+                            </span>
+                        ))}
+                    </div>
+                </div>
+            );
+        }
+
+        function CpuDetails() {
+            const [cores, setCores] = useState([]);
+            const [error, setError] = useState(null);
+            const [run, setRun] = useState(0);
+
+            useEffect(() => {
+                let cancelled = false;
+                let sampler = null;
+                let stdoutBuffer = '';
+                let stderrBuffer = '';
+                let stderrText = '';
+
+                zebar
+                    .shellSpawn('powershell', [
+                        '-NoProfile',
+                        '-NonInteractive',
+                        '-Command',
+                        CPU_SAMPLER,
+                    ])
+                    .then(spawned => {
+                        if (cancelled) return killProcess(spawned);
+                        sampler = spawned;
+
+                        spawned.onStdout(data => {
+                            stdoutBuffer += data;
+                            const lines = stdoutBuffer.split(/\r?\n/);
+                            stdoutBuffer = lines.pop() ?? '';
+
+                            const parsed = lines.map(parseCores).findLast(cores => cores.length);
+                            if (parsed) {
+                                setCores(parsed);
+                                stderrText = '';
+                                setError(null);
+                            }
+                        });
+
+                        spawned.onStderr(data => {
+                            stderrBuffer += data;
+                            const lines = stderrBuffer.split(/\r?\n/);
+                            stderrBuffer = lines.pop() ?? '';
+
+                            const message = lines.map(line => line.trim()).filter(Boolean).join('\n');
+                            if (message && !cancelled) {
+                                stderrText = `${stderrText}\n${message}`.trim().slice(-500);
+                                setError(stderrText);
+                            }
+                        });
+
+                        spawned.onExit(({ exitCode }) => {
+                            if (cancelled) return;
+                            const stderr = `${stderrText}\n${stderrBuffer.trim()}`.trim().slice(-500);
+                            if (stderr) setError(stderr);
+                            if (exitCode === 0) setRun(count => count + 1);
+                            else if (!stderr) setError(`CPU sampler exited with code ${exitCode}`);
+                        });
+                    })
+                    .catch(err => !cancelled && setError(String(err)));
+
+                return () => {
+                    cancelled = true;
+                    if (sampler) killProcess(sampler);
+                };
+            }, [run]);
+
+            const average = cores.length
+                ? cores.reduce((sum, core) => sum + core.usage, 0) / cores.length
+                : null;
+
+            return (
+                <>
+                    <div className="dropdown-header">
+                        <span>CPU · {cores.length || '…'} threads</span>
+                        <span>{average === null ? '' : `${Math.round(average)}%`}</span>
+                    </div>
+                    {error && <div className="dropdown-error">{error}</div>}
+                    {error && !cores.length ? null : !cores.length ? (
+                        <div className="dropdown-empty">Sampling…</div>
+                    ) : (
+                        <div className={`cores ${cores.length > 8 ? 'two-columns' : ''}`}>
+                            {cores.map(core => (
+                                <div className="core" key={core.id}>
+                                    <span className="core-label">{core.id}</span>
+                                    <Meter percent={core.usage} />
+                                    <span className="core-value">{Math.round(core.usage)}%</span>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </>
+            );
+        }
+
         function App() {
             const [output, setOutput] = useState(providers.outputMap);
+            const [dropdown, setDropdown] = useState(null);
 
             useEffect(() => {
                 providers.onOutput(() => setOutput(providers.outputMap));
             }, []);
+
+            function toggleDropdown(type, event) {
+                const right =
+                    window.innerWidth - event.currentTarget.getBoundingClientRect().right;
+                setDropdown(current => (current?.type === type ? null : { type, right }));
+            }
+
+            function closeDropdown() {
+                setDropdown(null);
+            }
 
             // Get icon to show for current network status.
             function getNetworkIcon(networkOutput) {
@@ -129,10 +468,13 @@
                         return <i className="nf nf-weather-day_lightning"></i>;
                     case 'thunder_night':
                         return <i className="nf nf-weather-night_alt_lightning"></i>;
+                    default:
+                        return <i className="nf nf-weather-na"></i>;
                 }
             }
 
             return (
+                <>
                 <div className="app">
                     <div className="left">
                         <i className="logo nf nf-fa-windows"></i>
@@ -140,7 +482,7 @@
                             <div className="workspaces">
                                 {output.glazewm.currentWorkspaces.map(workspace => (
                                     <button
-                                        className={`workspace ${workspace.hasFocus && 'focused'} ${workspace.isDisplayed && 'displayed'}`}
+                                        className={`workspace ${workspace.hasFocus ? 'focused' : ''} ${workspace.isDisplayed ? 'displayed' : ''}`}
                                         onClick={() =>
                                             output.glazewm.runCommand(
                                                 `focus --workspace ${workspace.name}`,
@@ -183,32 +525,53 @@
                                         {bindingMode.displayName ?? bindingMode.name}
                                     </button>
                                 ))}
-
-                                <button
-                                    className={`tiling-direction nf ${output.glazewm.tilingDirection === 'horizontal' ? 'nf-md-swap_horizontal' : 'nf-md-swap_vertical'}`}
-                                    onClick={() =>
-                                        output.glazewm.runCommand('toggle-tiling-direction')
-                                    }
-                                ></button>
                             </>
                         )}
 
                         {output.network && (
-                            <div className="network">
+                            <button
+                                type="button"
+                                className={`network bar-action expandable ${dropdown?.type === 'network' ? 'open' : ''}`}
+                                onClick={event => toggleDropdown('network', event)}
+                                aria-label="Show network throughput"
+                            >
                                 {getNetworkIcon(output.network)}
                                 {output.network.defaultGateway?.ssid}
-                            </div>
+                            </button>
                         )}
 
+                        {output.disk && (() => {
+                            const systemDisk = output.disk.disks?.find(disk =>
+                                disk.mountPoint.replace(/[\\/]+$/, '').toUpperCase() === 'C:',
+                            );
+                            return (
+                                <button
+                                    type="button"
+                                    className={`disk bar-action expandable ${dropdown?.type === 'disk' ? 'open' : ''}`}
+                                    onClick={event => toggleDropdown('disk', event)}
+                                    aria-label="Show disk space for all drives"
+                                >
+                                    <i className="nf nf-md-harddisk"></i>
+                                    C: {systemDisk ? `${Math.round(getDiskUsage(systemDisk))}%` : '…'}
+                                </button>
+                            );
+                        })()}
+
                         {output.memory && (
-                            <div className="memory">
+                            <div
+                                className={`memory expandable ${dropdown?.type === 'memory' ? 'open' : ''}`}
+                                onClick={event => toggleDropdown('memory', event)}
+                            >
                                 <i className="nf nf-fae-chip"></i>
                                 {Math.round(output.memory.usage)}%
                             </div>
                         )}
 
                         {output.cpu && (
-                            <div className="cpu">
+                            <div
+                                className={`cpu expandable ${dropdown?.type === 'cpu' ? 'open' : ''}`}
+                                onClick={event => toggleDropdown('cpu', event)}
+                            >
                                 <i className="nf nf-oct-cpu"></i>
 
                                 {/* Change the text color if the CPU usage is high. */}
@@ -238,9 +601,32 @@
                             </div>
                         )}
 
-                        <div className="date">{output.date?.formatted}</div>
+                        {output.date && (
+                            <button
+                                type="button"
+                                className={`date bar-action expandable ${dropdown?.type === 'calendar' ? 'open' : ''}`}
+                                onClick={event => toggleDropdown('calendar', event)}
+                                aria-label="Open calendar"
+                            >
+                                {output.date.formatted}
+                            </button>
+                        )}
+
                     </div>
                 </div>
+
+                {dropdown && (
+                    <Dropdown right={dropdown.right} onClose={closeDropdown}>
+                        {dropdown.type === 'cpu' && <CpuDetails />}
+                        {dropdown.type === 'memory' && <MemoryDetails memory={output.memory} />}
+                        {dropdown.type === 'disk' && <DiskDetails disks={output.disk?.disks} />}
+                        {dropdown.type === 'network' && (
+                            <NetworkDetails traffic={output.network?.traffic} />
+                        )}
+                        {dropdown.type === 'calendar' && <CalendarDetails />}
+                    </Dropdown>
+                )}
+                </>
             );
         }
     </script>
