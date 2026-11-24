@@ -9,6 +9,7 @@
     <link rel="stylesheet" type="text/css" href="./styles.css" />
     <!-- Optional color theme; remove to use the default palette. -->
     <link rel="stylesheet" type="text/css" href="./purple-theme.css" />
+    <link rel="stylesheet" type="text/css" href="./cosmic-island.css" />
 
     <!-- Allows React to be run buildless via "text/babel" script below. -->
     <script src="https://unpkg.com/@babel/standalone@7.25.6/babel.min.js"
@@ -27,11 +28,14 @@
         import { createRoot } from 'https://esm.sh/react-dom@18/client';
         // Keep in sync with the installed Zebar major version.
         import * as zebar from 'https://esm.sh/zebar@3';
+        import CosmicIsland from './cosmic-island.js';
 
         // Read from --bar-height in styles.css, which must match the preset height in zpack.json.
         const BAR_HEIGHT =
             parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bar-height')) || 40;
         const DROPDOWN_MARGIN = 8;
+        // Keep in sync with the .dropdown transition in styles.css.
+        const DROPDOWN_TRANSITION_MS = 560;
 
         // Must match the powershell argsRegex in zpack.json. Exits after 300 samples so an orphaned process can't run forever.
         const CPU_SAMPLER =
@@ -75,6 +79,7 @@
                     if (onTop !== undefined) await tauriWindow.setAlwaysOnTop(onTop);
                 })
                 .catch(err => console.error('Failed to update widget window', err));
+            return windowQueue;
         }
 
         // The zebar client's `kill()` sends `processId`, but the desktop command expects `pid`.
@@ -120,42 +125,99 @@
             );
         }
 
-        function Dropdown({ right, onClose, children }) {
-            const ref = useRef(null);
+        function Dropdown({ open, page, right, triggerWidth, onClose, onExited, children }) {
+            const contentRef = useRef(null);
+            const windowHeightRef = useRef(BAR_HEIGHT);
+            const onExitedRef = useRef(onExited);
+            onExitedRef.current = onExited;
+            const [size, setSize] = useState(null);
+            const [expanded, setExpanded] = useState(false);
 
+            // Measure the content, not the panel, so the size animation never feeds back into itself.
             useEffect(() => {
-                const dropdownEl = ref.current;
-                let onTop = true;
+                const contentEl = contentRef.current;
                 const observer = new ResizeObserver(() => {
-                    updateWindow(
-                        dropdownEl.getBoundingClientRect().bottom + DROPDOWN_MARGIN,
-                        onTop || undefined,
-                    );
-                    onTop = false;
+                    const bounds = contentEl.getBoundingClientRect();
+                    setSize({ width: Math.ceil(bounds.width), height: Math.ceil(bounds.height) });
                 });
-                observer.observe(dropdownEl);
-
-                const onKeyDown = event => event.key === 'Escape' && onClose();
-                window.addEventListener('keydown', onKeyDown);
-                window.addEventListener('blur', onClose);
-
+                observer.observe(contentEl);
                 return () => {
                     observer.disconnect();
-                    window.removeEventListener('keydown', onKeyDown);
-                    window.removeEventListener('blur', onClose);
-                    updateWindow(BAR_HEIGHT, false);
+                    // Covers unmounting mid-animation, e.g. when the cosmic island takes over.
+                    if (windowHeightRef.current !== BAR_HEIGHT) updateWindow(BAR_HEIGHT, false);
                 };
             }, []);
 
+            useEffect(() => {
+                if (!size) return;
+                let cancelled = false;
+                let frame;
+                let timer;
+
+                if (!open) {
+                    setExpanded(false);
+                    timer = setTimeout(() => {
+                        windowHeightRef.current = BAR_HEIGHT;
+                        updateWindow(BAR_HEIGHT, false);
+                        onExitedRef.current();
+                    }, DROPDOWN_TRANSITION_MS);
+                } else {
+                    const target = BAR_HEIGHT + size.height + DROPDOWN_MARGIN;
+                    const opening = windowHeightRef.current === BAR_HEIGHT;
+                    if (target >= windowHeightRef.current) {
+                        // Reserve the native window before the panel grows into it.
+                        windowHeightRef.current = target;
+                        updateWindow(target, opening || undefined).then(() => {
+                            if (cancelled) return;
+                            frame = requestAnimationFrame(() => {
+                                frame = requestAnimationFrame(() => !cancelled && setExpanded(true));
+                            });
+                        });
+                    } else {
+                        setExpanded(true);
+                        timer = setTimeout(() => {
+                            windowHeightRef.current = target;
+                            updateWindow(target);
+                        }, DROPDOWN_TRANSITION_MS);
+                    }
+                }
+
+                return () => {
+                    cancelled = true;
+                    cancelAnimationFrame(frame);
+                    clearTimeout(timer);
+                };
+            }, [open, size]);
+
+            useEffect(() => {
+                if (!open) return;
+                const onKeyDown = event => event.key === 'Escape' && onClose();
+                window.addEventListener('keydown', onKeyDown);
+                window.addEventListener('blur', onClose);
+                return () => {
+                    window.removeEventListener('keydown', onKeyDown);
+                    window.removeEventListener('blur', onClose);
+                };
+            }, [open]);
+
             return (
                 <>
-                    <div className="dropdown-backdrop" onClick={onClose}></div>
+                    {open && <div className="dropdown-backdrop" onClick={onClose}></div>}
                     <div
-                        className="dropdown"
-                        ref={ref}
-                        style={{ right: Math.max(DROPDOWN_MARGIN, right) }}
+                        className={`dropdown bar-panel ${expanded ? 'expanded' : ''}`}
+                        style={{
+                            '--dropdown-right': `${right}px`,
+                            '--dropdown-margin': `${DROPDOWN_MARGIN}px`,
+                            '--trigger-width': `${triggerWidth}px`,
+                            '--content-width': size ? `${size.width}px` : undefined,
+                            '--content-height': size ? `${size.height}px` : undefined,
+                        }}
                     >
-                        {children}
+                        <div className="bar-panel-surface dropdown-surface">
+                            <div className="dropdown-content" ref={contentRef}>
+                                <div className="dropdown-page" key={page}>{children}</div>
+                            </div>
+                        </div>
                     </div>
                 </>
             );
@@ -221,22 +283,29 @@
             );
         }
 
-        function NetworkDetails({ traffic }) {
-            if (!traffic) {
-                return <div className="dropdown-empty">Network traffic unavailable.</div>;
-            }
-
+        function NetworkDetails({ traffic, ssid }) {
             return (
                 <>
                     <div className="dropdown-header">
                         <span>Network throughput</span>
                     </div>
                     <div className="network-details">
-                        <span>↓ Receive</span>
-                        <span>{formatRate(traffic.received)}</span>
-                        <span>↑ Transmit</span>
-                        <span>{formatRate(traffic.transmitted)}</span>
+                        {ssid && (
+                            <>
+                                <span>Network</span>
+                                <span>{ssid}</span>
+                            </>
+                        )}
+                        {traffic && (
+                            <>
+                                <span>↓ Receive</span>
+                                <span>{formatRate(traffic.received)}</span>
+                                <span>↑ Transmit</span>
+                                <span>{formatRate(traffic.transmitted)}</span>
+                            </>
+                        )}
                     </div>
+                    {!traffic && <div className="dropdown-empty">Network traffic unavailable.</div>}
                 </>
             );
         }
@@ -383,15 +452,23 @@
         function App() {
             const [output, setOutput] = useState(providers.outputMap);
             const [dropdown, setDropdown] = useState(null);
+            // Stays set while a closing dropdown collapses.
+            const [shownDropdown, setShownDropdown] = useState(null);
+            const clockRef = useRef(null);
+            const panelDropdown = dropdown?.type === 'cosmic' ? null : dropdown;
+            if (panelDropdown && panelDropdown !== shownDropdown) setShownDropdown(panelDropdown);
+            if (dropdown?.type === 'cosmic' && shownDropdown) setShownDropdown(null);
 
             useEffect(() => {
                 providers.onOutput(() => setOutput(providers.outputMap));
             }, []);
 
             function toggleDropdown(type, event) {
-                const right =
-                    window.innerWidth - event.currentTarget.getBoundingClientRect().right;
-                setDropdown(current => (current?.type === type ? null : { type, right }));
+                const bounds = event.currentTarget.getBoundingClientRect();
+                const right = window.innerWidth - bounds.right;
+                setDropdown(current =>
+                    current?.type === type ? null : { type, right, width: bounds.width },
+                );
             }
 
             function closeDropdown() {
@@ -498,7 +575,16 @@
                     </div>
 
                     <div className="center time">
-                        <div className="time-container">{output.time?.formatted}</div>
+                        <button
+                            type="button"
+                            className="time-container clock-toggle"
+                            ref={clockRef}
+                            onClick={event => toggleDropdown('cosmic', event)}
+                            aria-label="Open singularity observatory"
+                            aria-expanded={dropdown?.type === 'cosmic'}
+                        >
+                            {output.time?.formatted}
+                        </button>
                     </div>
 
                     <div className="right">
@@ -536,7 +622,6 @@
                                 aria-label="Show network throughput"
                             >
                                 {getNetworkIcon(output.network)}
-                                {output.network.defaultGateway?.ssid}
                             </button>
                         )}
 
@@ -558,19 +643,25 @@
                         })()}
 
                         {output.memory && (
-                            <div
-                                className={`memory expandable ${dropdown?.type === 'memory' ? 'open' : ''}`}
+                            <button
+                                type="button"
+                                className={`memory bar-action expandable ${dropdown?.type === 'memory' ? 'open' : ''}`}
                                 onClick={event => toggleDropdown('memory', event)}
+                                aria-label="Show memory usage details"
+                                aria-expanded={dropdown?.type === 'memory'}
                             >
                                 <i className="nf nf-fae-chip"></i>
                                 {Math.round(output.memory.usage)}%
-                            </div>
+                            </button>
                         )}
 
                         {output.cpu && (
-                            <div
-                                className={`cpu expandable ${dropdown?.type === 'cpu' ? 'open' : ''}`}
+                            <button
+                                type="button"
+                                className={`cpu bar-action expandable ${dropdown?.type === 'cpu' ? 'open' : ''}`}
                                 onClick={event => toggleDropdown('cpu', event)}
+                                aria-label="Show CPU usage details"
+                                aria-expanded={dropdown?.type === 'cpu'}
                             >
                                 <i className="nf nf-oct-cpu"></i>
 
@@ -580,7 +671,7 @@
                                 >
                                     {Math.round(output.cpu.usage)}%
                                 </span>
-                            </div>
+                            </button>
                         )}
 
                         {output.battery && (
@@ -615,15 +706,33 @@
                     </div>
                 </div>
 
-                {dropdown && (
-                    <Dropdown right={dropdown.right} onClose={closeDropdown}>
-                        {dropdown.type === 'cpu' && <CpuDetails />}
-                        {dropdown.type === 'memory' && <MemoryDetails memory={output.memory} />}
-                        {dropdown.type === 'disk' && <DiskDetails disks={output.disk?.disks} />}
-                        {dropdown.type === 'network' && (
-                            <NetworkDetails traffic={output.network?.traffic} />
+                <CosmicIsland
+                    open={dropdown?.type === 'cosmic'}
+                    hasDropdown={!!dropdown && dropdown.type !== 'cosmic'}
+                    clockRef={clockRef}
+                    onClose={closeDropdown}
+                    resizeWindow={updateWindow}
+                    barHeight={BAR_HEIGHT}
+                />
+                {shownDropdown && (
+                    <Dropdown
+                        open={!!panelDropdown}
+                        page={shownDropdown.type}
+                        right={shownDropdown.right}
+                        triggerWidth={shownDropdown.width}
+                        onClose={closeDropdown}
+                        onExited={() => setShownDropdown(null)}
+                    >
+                        {shownDropdown.type === 'cpu' && <CpuDetails />}
+                        {shownDropdown.type === 'memory' && <MemoryDetails memory={output.memory} />}
+                        {shownDropdown.type === 'disk' && <DiskDetails disks={output.disk?.disks} />}
+                        {shownDropdown.type === 'network' && (
+                            <NetworkDetails
+                                traffic={output.network?.traffic}
+                                ssid={output.network?.defaultGateway?.ssid}
+                            />
                         )}
-                        {dropdown.type === 'calendar' && <CalendarDetails />}
+                        {shownDropdown.type === 'calendar' && <CalendarDetails />}
                     </Dropdown>
                 )}
                 </>

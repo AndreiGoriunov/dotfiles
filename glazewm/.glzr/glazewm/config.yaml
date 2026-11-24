@@ -61,14 +61,14 @@ gaps:
   scale_with_dpi: true
 
   # Gap between adjacent windows.
-  inner_gap: "15px"
+  inner_gap: "10px"
 
   # Gap between windows and the screen edge.
   outer_gap:
-    top: "55px"
-    right: "15px"
-    bottom: "15px"
-    left: "15px"
+    top: "45px"
+    right: "5px"
+    bottom: "5px"
+    left: "5px"
 
 window_effects:
   # Visual effects to apply to the focused window.
@@ -207,12 +207,16 @@ window_rules:
     match:
       - window_title: { regex: ".*[mM]icrosoft [tT]eams.*" }
       - window_process: { equals: "ms-teams" }
+      - window_process: { equals: "chrome" }
+        window_class: { equals: "Chrome_WidgetWin_1" }
+        window_title: { equals: "Microsoft Teams (PWA)" }
 
   # === 2 ===
   - commands: ["move --workspace 2", "focus --workspace 2"]
     match:
       - window_process: { regex: "msedge|brave|chrome|thorium|firefox" }
         window_class: { not_equals: "#32770" }
+        window_title: { not_equals: "Microsoft Teams (PWA)" }
 
   # === 3 ===
   - commands: ["move --workspace 3", "focus --workspace 3"]
@@ -238,7 +242,8 @@ window_rules:
   - commands: ["move --workspace 6", "focus --workspace 6"]
     match:
       - window_process: { equals: "Zoom" }
-      - window_title: { equals: "Microsoft 365 Copilot" }
+      - window_process: { equals: "copilotapp" }
+        window_class: { equals: "Chrome_WidgetWin_1" }
 
   # === 9 ===
   - commands: ["move --workspace 9"]
@@ -249,7 +254,8 @@ window_rules:
   - commands: ["set-tiling"]
     match:
       - window_title: { equals: "PRD-AMER-DEV-QA" }
-      - window_title: { equals: "Microsoft 365 Copilot" }
+      - window_process: { equals: "copilotapp" }
+        window_class: { equals: "Chrome_WidgetWin_1" }
 
 binding_modes:
   # When enabled, the focused window can be resized via arrow keys or HJKL.

@@ -246,6 +246,18 @@ class AutoTilerApp:
         wins = ws.get_tiling_windows()
         current_ids = {w.id for w in wins}
 
+        # Two windows must always sit side by side. Repair a vertical workspace
+        # whose only tiled children are those two windows.
+        if (
+            len(wins) == 2
+            and active_ws_data.get("tilingDirection") == "vertical"
+            and all(c.get("type") == "window" for c in ws.children_raw
+                    if c.get("type") in ("window", "split"))
+        ):
+            await self.client.send_command(
+                f"--id {ws.id} set-tiling-direction horizontal"
+            )
+
         # Process the focused window on every triggering event.
         focused_win = next((w for w in wins if w.hasFocus), None)
         if focused_win:
@@ -254,7 +266,13 @@ class AutoTilerApp:
                 if focused_win.height > 0
                 else 1.0
             )
-            direction = "horizontal" if ratio > 1.0 else "vertical"
+            # A lone window changes the workspace direction, not its own split.
+            # Its size can still be stale (e.g. half-width while its sibling is
+            # fullscreen), so keep the workspace horizontal.
+            if len(wins) == 1 or ratio > 1.0:
+                direction = "horizontal"
+            else:
+                direction = "vertical"
 
             # Ask GlazeWM for the real direction; a cached value goes stale when
             # windows move or the direction is changed elsewhere.

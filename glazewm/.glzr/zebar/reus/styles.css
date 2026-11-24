@@ -8,6 +8,7 @@
   /* Must match the preset height in zpack.json; with-glazewm.html reads this value. */
   --bar-height: 40px;
   --icon-size: 15px;
+  --panel-shoulder: 24px;
 
   /* Theme palette. Theme files override only these. */
   --bg: linear-gradient(rgb(0 0 0 / 90%), rgb(5 2 20 / 85%));
@@ -172,11 +173,7 @@ body,
   padding: 2px 4px;
   margin-left: -4px;
   border-radius: 2px;
-
-  &,
-  & * {
-    cursor: pointer;
-  }
+  cursor: pointer;
 
   &:hover,
   &.open {
@@ -192,8 +189,17 @@ body,
   font-size: inherit;
 }
 
+/* Keep the pointer over labels like the CPU percentage span. */
+.bar-action * {
+  cursor: inherit;
+}
+
 .date.bar-action {
   margin-left: 16px;
+}
+
+.network i {
+  margin-right: 0;
 }
 
 .dropdown-backdrop {
@@ -201,15 +207,106 @@ body,
   inset: var(--bar-height) 0 0 0;
 }
 
+.app:has(~ .bar-panel) {
+  border-bottom-color: transparent;
+  background-size: 100% 100vh;
+}
+
+.bar-panel-surface,
+.bar-panel::before,
+.bar-panel::after {
+  background: var(--bg);
+  background-size: 100% 100vh;
+  background-position: 0 calc(-1 * var(--bar-height));
+}
+
+.bar-panel-surface {
+  border-radius: inherit;
+}
+
+/* Concave shoulders keep every panel joined to the bar. */
+.bar-panel::before,
+.bar-panel::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: var(--panel-shoulder);
+  height: var(--panel-shoulder);
+}
+
+.bar-panel::before {
+  left: calc(-1 * var(--panel-shoulder));
+  mask-image: radial-gradient(circle at bottom left, transparent var(--panel-shoulder), #000 calc(var(--panel-shoulder) + 0.5px));
+}
+
+.bar-panel::after {
+  right: calc(-1 * var(--panel-shoulder));
+  mask-image: radial-gradient(circle at bottom right, transparent var(--panel-shoulder), #000 calc(var(--panel-shoulder) + 0.5px));
+}
+
 .dropdown {
+  --dropdown-inset: calc(var(--panel-shoulder) + var(--dropdown-margin));
+  --dropdown-available: calc(100vw - 2 * var(--dropdown-inset));
+  --dropdown-width: clamp(
+    min(240px, var(--dropdown-available)),
+    var(--content-width, 240px),
+    var(--dropdown-available)
+  );
   position: fixed;
-  top: calc(var(--bar-height) + 4px);
+  top: var(--bar-height);
+  right: clamp(
+    var(--dropdown-inset),
+    var(--dropdown-right),
+    calc(100vw - var(--dropdown-width) - var(--dropdown-inset))
+  );
   box-sizing: border-box;
-  min-width: 240px;
+  width: var(--trigger-width);
+  height: 0;
+  border-radius: 0 0 24px 24px;
+  opacity: 0;
+  /* Same motion as the cosmic island; keep the duration in sync with DROPDOWN_TRANSITION_MS. */
+  transition:
+    width 560ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 560ms cubic-bezier(0.22, 1, 0.36, 1),
+    right 560ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 360ms ease;
+}
+
+.dropdown.expanded {
+  width: var(--dropdown-width);
+  height: var(--content-height);
+  opacity: 1;
+}
+
+.dropdown-surface {
+  height: 100%;
+  overflow: auto;
+  /* Scrollbars would flash while the panel is smaller than its content mid-animation. */
+  scrollbar-width: none;
+}
+
+.dropdown-content {
+  box-sizing: border-box;
+  width: max-content;
+  min-width: min(240px, var(--dropdown-available));
   padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-elevated);
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.expanded .dropdown-content {
+  opacity: 1;
+  transition: opacity 400ms ease 140ms;
+}
+
+.dropdown-page {
+  animation: dropdown-page-in 400ms ease 140ms both;
+}
+
+@keyframes dropdown-page-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .dropdown-header {
