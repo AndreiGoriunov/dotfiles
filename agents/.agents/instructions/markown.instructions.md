@@ -10,6 +10,7 @@ applyTo: "**/*.md,**/*.markdown"
 - State each rule once. Keep its conditions and exceptions together; distinguish requirements from preferences.
 - Use descriptive ATX headings (`#`) with consistent hierarchy. Separate blocks with blank lines.
 - Prefer short paragraphs and flat bullet lists. Use numbered lists when order matters.
+- Do not hard wrap prose at a fixed column. Keep each paragraph and list item on one line, starting a new line only for a new paragraph or logical element, such as a list item, heading, code block, or table, row.
 - Prefer lists over tables. Use tables only when row-column relationships materially improve clarity.
 - Avoid charts, diagrams, and ASCII art unless requested or substantially clearer than text. Keep essential instructions available as text.
 - Use inline code for commands, paths, identifiers, and literal values.
