@@ -61,9 +61,10 @@ gaps:
   scale_with_dpi: true
 
   # Gap between adjacent windows.
-  inner_gap: "10px"
+  inner_gap: "10px" # 15px for 3k
 
   # Gap between windows and the screen edge.
+  # +10px for 3k
   outer_gap:
     top: "45px"
     right: "5px"
