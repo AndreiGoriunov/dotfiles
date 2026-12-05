@@ -4,7 +4,7 @@ bat --completion ps1 | Out-String | Invoke-Expression
 
 uv generate-shell-completion powershell | Out-String | Invoke-Expression
 
-. 'C:\Users\SH319HA\AppData\Local\PowerShell\completions\mise.ps1'
+. '~\AppData\Local\PowerShell\completions\mise.ps1'
 
 # Parses `winget upgrade` text output (Microsoft.WinGet.Client COM server isn't registered on this machine)
 function Get-WingetUpgrades {
