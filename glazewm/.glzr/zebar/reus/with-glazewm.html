@@ -29,6 +29,8 @@
         // Keep in sync with the installed Zebar major version.
         import * as zebar from 'https://esm.sh/zebar@3';
         import CosmicIsland from './cosmic-island.js';
+        import { GpuButton, GpuDetails, useGpuSampler } from './gpu-widget.js';
+        import { getCachedCloudQuota, widgetChannel, widgetInstanceId } from './widget-sync.js';
 
         // Read from --bar-height in styles.css, which must match the preset height in zpack.json.
         const BAR_HEIGHT =
@@ -40,6 +42,16 @@
         // Must match the powershell argsRegex in zpack.json. Exits after 300 samples so an orphaned process can't run forever.
         const CPU_SAMPLER =
             "1..300|%{(Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor|%{$_.Name+'='+$_.PercentProcessorTime}) -join ' ';sleep 1}";
+
+        // Must match the second powershell argsRegex in zpack.json. Reads the quota each cloud provider (e.g. OneDrive)
+        // reports to Windows' cloud-files API, the same source as Explorer's storage flyout. Prints a JSON array.
+        const CLOUD_QUOTA = String.raw`Add-Type -AssemblyName System.Runtime.WindowsRuntime;[Console]::OutputEncoding=[Text.Encoding]::UTF8;$f=[Windows.Storage.Provider.IStorageProviderStatusUISourceFactory,Windows.Storage,ContentType=WindowsRuntime];$u=[Windows.Storage.Provider.IStorageProviderStatusUISource,Windows.Storage,ContentType=WindowsRuntime];ConvertTo-Json -Compress -InputObject @([Windows.Storage.Provider.StorageProviderSyncRootManager,Windows.Storage,ContentType=WindowsRuntime]::GetCurrentSyncRoots()|%{$r=$_;$c=(Get-ItemProperty -LiteralPath ('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager\'+$r.Id) -ErrorAction SilentlyContinue).StorageProviderStatusUISourceFactory;if($c){try{$q=$u.GetMethod('GetStatusUI').Invoke($f.GetMethod('GetStatusUISource').Invoke([Activator]::CreateInstance([type]::GetTypeFromCLSID($c)),@($r.Id)),@()).QuotaUI;if($q.QuotaTotalInBytes){@{id=$r.Id;name=$r.DisplayNameResource;total=$q.QuotaTotalInBytes;used=$q.QuotaUsedInBytes}}}catch{@{id=$r.Id;name=$r.DisplayNameResource;error=$_.Exception.InnerException.Message}}}})`;
+
+        // Must match the shutdown command argsRegex in zpack.json. The script runs only after the three-second hold.
+        const SHUTDOWN_COMMAND = String.raw`& "$env:USERPROFILE\.glzr\zebar\reus\singularity-shutdown.ps1"`;
+
+        // Must match the coarse-location argsRegex in zpack.json.
+        const COARSE_LOCATION_COMMAND = String.raw`& "$env:USERPROFILE\.glzr\zebar\reus\coarse-location.ps1"; exit $LASTEXITCODE`;
 
         const widget = zebar.currentWidget();
 
@@ -53,8 +65,24 @@
             battery: { type: 'battery' },
             // Shared by the bar and the RAM dropdown.
             memory: { type: 'memory', refreshInterval: 2000 },
-            weather: { type: 'weather' },
         });
+
+        // Uses the rounded Windows location; falls back to Zebar's IP lookup if Location Services is off.
+        async function createWeatherProvider() {
+            try {
+                const result = await zebar.shellExec('powershell', [
+                    '-NoProfile', '-NonInteractive', '-Command', COARSE_LOCATION_COMMAND,
+                ]);
+                if (result.code === 0) {
+                    const { latitude, longitude } = JSON.parse(result.stdout.trim());
+                    return zebar.createProvider({ type: 'weather', latitude, longitude });
+                }
+                console.warn('Windows location unavailable:', result.stderr.trim());
+            } catch (err) {
+                console.warn('Windows location unavailable:', err);
+            }
+            return zebar.createProvider({ type: 'weather' });
+        }
 
         createRoot(document.getElementById('root')).render(<App />);
 
@@ -89,8 +117,11 @@
                 .catch(err => console.error('Failed to kill process', err));
         }
 
-        function formatGb(bytes) {
-            return (bytes / 1024 ** 3).toFixed(1);
+        // Binary (IEC) units, matching the network rates from zebar's iecUnit.
+        function formatBytes(bytes) {
+            const gib = bytes / 1024 ** 3;
+            // Switch where GiB would round up to 1024.0, so that value is never shown.
+            return gib >= 1023.95 ? `${(gib / 1024).toFixed(2)} TiB` : `${gib.toFixed(1)} GiB`;
         }
 
         function getDiskUsage(disk) {
@@ -236,50 +267,105 @@
                     </div>
                     <Meter percent={memory.usage} className="memory-meter" />
                     <div className="memory-values">
-                        <span>{formatGb(memory.usedMemory)} GB used</span>
-                        <span>{formatGb(memory.totalMemory)} GB total</span>
+                        <span>{formatBytes(memory.usedMemory)} used</span>
+                        <span>{formatBytes(memory.totalMemory)} total</span>
                     </div>
                 </>
             );
         }
 
-        function DiskDetails({ disks }) {
-            if (!disks) {
-                return <div className="dropdown-empty">Loading…</div>;
-            }
-            if (!disks.length) {
-                return <div className="dropdown-empty">No disks found.</div>;
-            }
+        function StorageItem({ name, total, used, meta }) {
+            const usage = total > 0 ? Math.min(100, Math.max(0, (used / total) * 100)) : 0;
+            return (
+                <div className="disk-item">
+                    <div className="dropdown-header">
+                        <span>{name} · {formatBytes(total)}</span>
+                        <span>{Math.round(usage)}%</span>
+                    </div>
+                    <Meter percent={usage} className="disk-meter" />
+                    <div className="disk-values">
+                        <div className="disk-value">
+                            <span>{formatBytes(used)}</span>
+                            <span className="disk-value-label">Used</span>
+                        </div>
+                        <div className="disk-value">
+                            <span>{formatBytes(Math.max(0, total - used))}</span>
+                            <span className="disk-value-label">Free</span>
+                        </div>
+                    </div>
+                    {meta && <div className="disk-meta">{meta}</div>}
+                </div>
+            );
+        }
+
+        function CloudStorage() {
+            const [state, setState] = useState({ status: 'loading' });
+
+            useEffect(() => {
+                let cancelled = false;
+                getCachedCloudQuota(async () => {
+                    const result = await zebar.shellExec(
+                        'powershell',
+                        ['-NoProfile', '-NonInteractive', '-Command', CLOUD_QUOTA],
+                    );
+                    if (result.code !== 0) {
+                        throw new Error(result.stderr.trim() || `PowerShell exited with code ${result.code}.`);
+                    }
+                    return JSON.parse(result.stdout.trim() || '[]');
+                })
+                    .then(roots => {
+                        if (!cancelled) setState({ status: 'ready', roots });
+                    })
+                    .catch(err => {
+                        if (!cancelled) setState({ status: 'error', message: String(err?.message ?? err) });
+                    });
+                return () => {
+                    cancelled = true;
+                };
+            }, []);
 
             return (
-                <div className="disk-list">
-                    {disks.map(disk => {
-                        const usage = getDiskUsage(disk);
-                        const usedSpace = disk.totalSpace.bytes - disk.availableSpace.bytes;
-                        return (
-                            <div className="disk-item" key={disk.mountPoint}>
-                                <div className="dropdown-header">
-                                    <span>{disk.name || disk.mountPoint} · {formatGb(disk.totalSpace.bytes)} GB</span>
-                                    <span>{Math.round(usage)}%</span>
+                <div className="cloud-storage">
+                    {state.status === 'loading' && <div className="dropdown-empty">Checking cloud storage…</div>}
+                    {state.status === 'error' && <div className="dropdown-error">Cloud storage: {state.message}</div>}
+                    {state.status === 'ready' && !state.roots.length && (
+                        <div className="dropdown-empty">No cloud storage quota reported.</div>
+                    )}
+                    {state.status === 'ready' && state.roots.length > 0 && (
+                        <div className="disk-list">
+                            {state.roots.map(root => root.error ? (
+                                <div className="dropdown-error" key={root.id}>
+                                    {root.name}: {root.error || 'Quota unavailable.'}
                                 </div>
-                                <Meter percent={usage} className="disk-meter" />
-                                <div className="disk-values">
-                                    <div className="disk-value">
-                                        <span>{formatGb(usedSpace)} GB</span>
-                                        <span className="disk-value-label">Used</span>
-                                    </div>
-                                    <div className="disk-value">
-                                        <span>{formatGb(disk.availableSpace.bytes)} GB</span>
-                                        <span className="disk-value-label">Free</span>
-                                    </div>
-                                </div>
-                                <div className="disk-meta">
-                                    {disk.mountPoint} · {disk.fileSystem || 'Unknown file system'}
-                                </div>
-                            </div>
-                        );
-                    })}
+                            ) : (
+                                <StorageItem key={root.id} name={root.name} total={root.total} used={root.used} meta="Cloud storage" />
+                            ))}
+                        </div>
+                    )}
                 </div>
+            );
+        }
+
+        function DiskDetails({ disks }) {
+            return (
+                <>
+                    {!disks && <div className="dropdown-empty">Loading…</div>}
+                    {disks && !disks.length && <div className="dropdown-empty">No disks found.</div>}
+                    {disks?.length > 0 && (
+                        <div className="disk-list">
+                            {disks.map(disk => (
+                                <StorageItem
+                                    key={disk.mountPoint}
+                                    name={disk.name || disk.mountPoint}
+                                    total={disk.totalSpace.bytes}
+                                    used={disk.totalSpace.bytes - disk.availableSpace.bytes}
+                                    meta={`${disk.mountPoint} · ${disk.fileSystem || 'Unknown file system'}`}
+                                />
+                            ))}
+                        </div>
+                    )}
+                    <CloudStorage />
+                </>
             );
         }
 
@@ -315,9 +401,15 @@
                 const today = new Date();
                 return new Date(today.getFullYear(), today.getMonth(), 1);
             });
+            const [selection, setSelection] = useState(null);
+            const [detailsOpen, setDetailsOpen] = useState(false);
+            const [dateError, setDateError] = useState(null);
+            const dragRef = useRef(null);
             const today = new Date();
             const year = month.getFullYear();
             const monthIndex = month.getMonth();
+            // UTC day numbers keep inclusive counts independent of daylight-saving changes.
+            const monthStart = Date.UTC(year, monthIndex, 1) / 86400000;
             const firstWeekday = (new Date(year, monthIndex, 1).getDay() + 6) % 7;
             const dayCount = new Date(year, monthIndex + 1, 0).getDate();
             const days = [
@@ -328,9 +420,90 @@
                 month: 'long',
                 year: 'numeric',
             }).format(month);
+            const start = selection ? Math.min(selection.anchor, selection.focus) : null;
+            const end = selection ? Math.max(selection.anchor, selection.focus) : null;
+            const total = selection ? end - start + 1 : 0;
+            let businessDays = Math.floor(total / 7) * 5;
+            for (let offset = 0; offset < total % 7; offset++) {
+                const weekday = new Date((start + offset) * 86400000).getUTCDay();
+                if (weekday !== 0 && weekday !== 6) businessDays++;
+            }
+            const dateValue = day => day === null ? '' : new Date(day * 86400000).toISOString().slice(0, 10);
+            const inSelection = day => selection !== null && day >= start && day <= end;
+            const isSelected = index => !!days[index] && inSelection(monthStart + days[index] - 1);
 
             function changeMonth(offset) {
                 setMonth(current => new Date(current.getFullYear(), current.getMonth() + offset, 1));
+            }
+
+            function selectDay(day, extend = false) {
+                setDateError(null);
+                if (!extend && inSelection(day)) {
+                    setSelection(null);
+                    return;
+                }
+                setSelection(current => ({
+                    anchor: extend && current ? current.anchor : day,
+                    focus: day,
+                }));
+                setDetailsOpen(true);
+            }
+
+            function startDrag(event) {
+                if (event.button !== 0 || !event.isPrimary) return;
+                const cell = event.target.closest('[data-calendar-day]');
+                if (!cell) return;
+                const day = Number(cell.dataset.calendarDay);
+                const anchor = event.shiftKey && selection ? selection.anchor : day;
+                // A plain click on a highlighted day clears the selection on release; dragging from it starts a new range.
+                const clearOnRelease = !event.shiftKey && inSelection(day);
+                setDateError(null);
+                dragRef.current = { pointerId: event.pointerId, anchor, clearOnRelease };
+                event.currentTarget.setPointerCapture(event.pointerId);
+                if (!clearOnRelease) setSelection({ anchor, focus: day });
+                setDetailsOpen(true);
+            }
+
+            function moveDrag(event) {
+                const drag = dragRef.current;
+                if (!drag || drag.pointerId !== event.pointerId) return;
+                const cell = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-calendar-day]');
+                if (!cell || !event.currentTarget.contains(cell)) return;
+                const focus = Number(cell.dataset.calendarDay);
+                if (drag.clearOnRelease) {
+                    if (focus === drag.anchor) return;
+                    drag.clearOnRelease = false;
+                }
+                setSelection({ anchor: drag.anchor, focus });
+            }
+
+            function finishDrag(event) {
+                const drag = dragRef.current;
+                if (drag?.pointerId !== event.pointerId) return;
+                dragRef.current = null;
+                if (drag.clearOnRelease && event.type === 'pointerup') setSelection(null);
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                    event.currentTarget.releasePointerCapture(event.pointerId);
+                }
+            }
+
+            function pickDate(event, edge) {
+                if (!event.target.validity.valid) {
+                    setDateError(event.target.validationMessage);
+                    return;
+                }
+                setDateError(null);
+                if (!event.target.value) {
+                    setSelection(null);
+                    return;
+                }
+                const day = event.target.valueAsNumber / 86400000;
+                setSelection({
+                    anchor: edge === 'start' ? day : start ?? day,
+                    focus: edge === 'end' ? day : end ?? day,
+                });
+                const date = new Date(day * 86400000);
+                setMonth(new Date(date.getUTCFullYear(), date.getUTCMonth(), 1));
             }
 
             return (
@@ -340,19 +513,75 @@
                         <span>{monthLabel}</span>
                         <button type="button" onClick={() => changeMonth(1)} aria-label="Next month">›</button>
                     </div>
-                    <div className="calendar-grid">
+                    <div
+                        className="calendar-grid"
+                        onPointerDown={startDrag}
+                        onPointerMove={moveDrag}
+                        onPointerUp={event => { moveDrag(event); finishDrag(event); }}
+                        onPointerCancel={finishDrag}
+                        onLostPointerCapture={finishDrag}
+                    >
                         {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => (
                             <span className="calendar-weekday" key={day}>{day}</span>
                         ))}
-                        {days.map((day, index) => (
-                            <span
-                                className={`calendar-day ${day && year === today.getFullYear() && monthIndex === today.getMonth() && day === today.getDate() ? 'today' : ''}`}
-                                key={day ?? `empty-${index}`}
-                            >
-                                {day}
-                            </span>
-                        ))}
+                        {days.map((day, index) => {
+                            if (!day) return <span key={`empty-${index}`} />;
+                            const selected = isSelected(index);
+                            const isToday = year === today.getFullYear() && monthIndex === today.getMonth() && day === today.getDate();
+                            const edges = selected ? [
+                                !isSelected(index - 7) && 'selection-top',
+                                !isSelected(index + 7) && 'selection-bottom',
+                                (index % 7 === 0 || !isSelected(index - 1)) && 'selection-left',
+                                (index % 7 === 6 || !isSelected(index + 1)) && 'selection-right',
+                            ].filter(Boolean).join(' ') : '';
+                            return (
+                                <button
+                                    type="button"
+                                    className={`calendar-day ${isToday ? 'today' : ''} ${selected ? 'selected' : ''} ${edges}`}
+                                    key={day}
+                                    data-calendar-day={monthStart + day - 1}
+                                    aria-label={new Date(year, monthIndex, day).toLocaleDateString(undefined, { dateStyle: 'full' })}
+                                    aria-pressed={!!selected}
+                                    aria-current={isToday ? 'date' : undefined}
+                                    onClick={event => {
+                                        if (event.detail === 0) selectDay(monthStart + day - 1, event.shiftKey);
+                                    }}
+                                >
+                                    {day}
+                                </button>
+                            );
+                        })}
                     </div>
+                    <button
+                        type="button"
+                        className={`calendar-details-toggle ${detailsOpen ? 'open' : ''}`}
+                        aria-label={detailsOpen ? 'Hide date selection details' : 'Show date selection details'}
+                        aria-expanded={detailsOpen}
+                        aria-controls="calendar-selection-details"
+                        onClick={() => setDetailsOpen(current => !current)}
+                    >
+                        <svg viewBox="0 0 36 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M2 2 L18 10 L34 2" />
+                        </svg>
+                    </button>
+                    {detailsOpen && (
+                        <div className="calendar-details" id="calendar-selection-details">
+                            <div className="calendar-counts" role="status" aria-live="polite">
+                                <span>Days selected</span><strong>{total}</strong>
+                                <span>Business days</span><strong>{businessDays}</strong>
+                                <span>Weekend days</span><strong>{total - businessDays}</strong>
+                            </div>
+                            <div className="calendar-date-controls">
+                                <label>Start date<input type="date" value={dateValue(start)} max={dateValue(end)} onChange={event => pickDate(event, 'start')} /></label>
+                                <label>End date<input type="date" value={dateValue(end)} min={dateValue(start)} onChange={event => pickDate(event, 'end')} /></label>
+                            </div>
+                            {dateError && <div className="calendar-date-error" role="alert">{dateError}</div>}
+                            <div className="calendar-selection-actions">
+                                <span>Inclusive · Mon–Fri, no holidays</span>
+                                <button type="button" disabled={!selection} onClick={() => { setSelection(null); setDateError(null); }}>Clear</button>
+                            </div>
+                        </div>
+                    )}
                 </div>
             );
         }
@@ -405,7 +634,9 @@
                             }
                         });
 
-                        spawned.onExit(({ exitCode }) => {
+                        // Zebar's typings say `exitCode`, but the Rust payload serializes `code`.
+                        spawned.onExit(status => {
+                            const exitCode = status.code ?? status.exitCode;
                             if (cancelled) return;
                             const stderr = `${stderrText}\n${stderrBuffer.trim()}`.trim().slice(-500);
                             if (stderr) setError(stderr);
@@ -451,10 +682,22 @@
 
         function App() {
             const [output, setOutput] = useState(providers.outputMap);
+            const [weather, setWeather] = useState(null);
             const [dropdown, setDropdown] = useState(null);
             // Stays set while a closing dropdown collapses.
             const [shownDropdown, setShownDropdown] = useState(null);
+            const [shutdownRunning, setShutdownRunning] = useState(false);
+            const shutdownProcessRef = useRef(null);
+            const shutdownLaunchingRef = useRef(false);
             const clockRef = useRef(null);
+            const [gargantuaActive, setGargantuaActive] = useState(false);
+            const [remoteBlackoutOwner, setRemoteBlackoutOwner] = useState(null);
+            const [blackoutMounted, setBlackoutMounted] = useState(false);
+            const [blackoutVisible, setBlackoutVisible] = useState(false);
+            const remoteBlackoutOwnerRef = useRef(null);
+            const remoteHeartbeatRef = useRef(0);
+            const blackoutMountedRef = useRef(false);
+            const gpu = useGpuSampler({ shellSpawn: zebar.shellSpawn, killProcess });
             const panelDropdown = dropdown?.type === 'cosmic' ? null : dropdown;
             if (panelDropdown && panelDropdown !== shownDropdown) setShownDropdown(panelDropdown);
             if (dropdown?.type === 'cosmic' && shownDropdown) setShownDropdown(null);
@@ -462,6 +705,126 @@
             useEffect(() => {
                 providers.onOutput(() => setOutput(providers.outputMap));
             }, []);
+
+            useEffect(() => {
+                let cancelled = false;
+                let provider = null;
+                createWeatherProvider().then(created => {
+                    provider = created;
+                    if (cancelled) return provider.stop();
+                    setWeather(provider.output ?? null);
+                    provider.onOutput(next => setWeather(next));
+                });
+                return () => {
+                    cancelled = true;
+                    provider?.stop();
+                };
+            }, []);
+
+            useEffect(() => {
+                const onMessage = event => {
+                    const message = event.data;
+                    if (
+                        !message ||
+                        typeof message.owner !== 'string' ||
+                        typeof message.timestamp !== 'number' ||
+                        Date.now() - message.timestamp > 5000
+                    ) return;
+
+                    if (message.type === 'gargantua-active' && message.owner !== widgetInstanceId) {
+                        remoteBlackoutOwnerRef.current = message.owner;
+                        remoteHeartbeatRef.current = Date.now();
+                        setRemoteBlackoutOwner(message.owner);
+                    } else if (
+                        message.type === 'gargantua-close' &&
+                        remoteBlackoutOwnerRef.current === message.owner
+                    ) {
+                        remoteBlackoutOwnerRef.current = null;
+                        setRemoteBlackoutOwner(null);
+                    } else if (
+                        message.type === 'gargantua-dismiss' &&
+                        message.owner === widgetInstanceId
+                    ) {
+                        setDropdown(null);
+                    }
+                };
+                const staleHeartbeat = setInterval(() => {
+                    if (
+                        remoteBlackoutOwnerRef.current &&
+                        Date.now() - remoteHeartbeatRef.current > 5000
+                    ) {
+                        remoteBlackoutOwnerRef.current = null;
+                        setRemoteBlackoutOwner(null);
+                    }
+                }, 1000);
+                widgetChannel.addEventListener('message', onMessage);
+                return () => {
+                    clearInterval(staleHeartbeat);
+                    widgetChannel.removeEventListener('message', onMessage);
+                };
+            }, []);
+
+            useEffect(() => {
+                const broadcast = type => widgetChannel.postMessage({
+                    type,
+                    owner: widgetInstanceId,
+                    timestamp: Date.now(),
+                });
+                if (!gargantuaActive) {
+                    broadcast('gargantua-close');
+                    return;
+                }
+                broadcast('gargantua-active');
+                const heartbeat = setInterval(() => broadcast('gargantua-active'), 1000);
+                return () => clearInterval(heartbeat);
+            }, [gargantuaActive]);
+
+            useEffect(() => {
+                let cancelled = false;
+                let timer;
+                if (remoteBlackoutOwner) {
+                    setDropdown(null);
+                    setShownDropdown(null);
+                    blackoutMountedRef.current = true;
+                    setBlackoutMounted(true);
+                    updateWindow(window.screen.height, true).then(() => {
+                        if (!cancelled) setBlackoutVisible(true);
+                    });
+                } else if (blackoutMountedRef.current) {
+                    setBlackoutVisible(false);
+                    timer = setTimeout(() => {
+                        blackoutMountedRef.current = false;
+                        setBlackoutMounted(false);
+                        updateWindow(BAR_HEIGHT, false);
+                    }, 360);
+                }
+                return () => {
+                    cancelled = true;
+                    clearTimeout(timer);
+                };
+            }, [remoteBlackoutOwner]);
+
+            useEffect(() => {
+                if (!remoteBlackoutOwner) return;
+                const onKeyDown = event => {
+                    if (event.key === 'Escape') {
+                        widgetChannel.postMessage({
+                            type: 'gargantua-dismiss',
+                            owner: remoteBlackoutOwner,
+                        });
+                    }
+                };
+                window.addEventListener('keydown', onKeyDown);
+                return () => window.removeEventListener('keydown', onKeyDown);
+            }, [remoteBlackoutOwner]);
+
+            function dismissRemoteBlackout() {
+                if (!remoteBlackoutOwner) return;
+                widgetChannel.postMessage({
+                    type: 'gargantua-dismiss',
+                    owner: remoteBlackoutOwner,
+                });
+            }
 
             function toggleDropdown(type, event) {
                 const bounds = event.currentTarget.getBoundingClientRect();
@@ -473,6 +836,46 @@
 
             function closeDropdown() {
                 setDropdown(null);
+            }
+
+            function startShutdown({ preview = false } = {}) {
+                if (shutdownRunning || shutdownLaunchingRef.current || shutdownProcessRef.current) return;
+                shutdownLaunchingRef.current = true;
+                setShutdownRunning(true);
+
+                zebar
+                    .shellSpawn('powershell', [
+                        '-NoProfile',
+                        '-NonInteractive',
+                        '-STA',
+                        '-Command',
+                        `${SHUTDOWN_COMMAND}${preview ? ' -Preview' : ''}; exit $LASTEXITCODE`,
+                    ])
+                    .then(spawned => {
+                        shutdownLaunchingRef.current = false;
+                        shutdownProcessRef.current = spawned;
+                        let stderr = '';
+                        spawned.onStderr(data => {
+                            stderr = `${stderr}${data}`.slice(-2000);
+                        });
+                        // Zebar's typings say `exitCode`, but the Rust payload serializes `code`.
+                        spawned.onExit(status => {
+                            const exitCode = status.code ?? status.exitCode;
+                            if (shutdownProcessRef.current !== spawned) return;
+                            shutdownProcessRef.current = null;
+                            setShutdownRunning(false);
+                            if (exitCode !== 0 && exitCode !== 2) {
+                                console.error(
+                                    stderr.trim() || `${preview ? 'Preview' : 'Shutdown'} failed with exit code ${exitCode}.`,
+                                );
+                            }
+                        });
+                    })
+                    .catch(error => {
+                        shutdownLaunchingRef.current = false;
+                        setShutdownRunning(false);
+                        console.error('Could not start shutdown process', error);
+                    });
             }
 
             // Get icon to show for current network status.
@@ -674,6 +1077,13 @@
                             </button>
                         )}
 
+                        <GpuButton
+                            gpus={gpu.gpus}
+                            error={gpu.error}
+                            open={dropdown?.type === 'gpu'}
+                            onClick={event => toggleDropdown('gpu', event)}
+                        />
+
                         {output.battery && (
                             <div className="battery">
                                 {/* Show icon for whether battery is charging. */}
@@ -685,10 +1095,10 @@
                             </div>
                         )}
 
-                        {output.weather && (
+                        {weather && (
                             <div className="weather">
-                                {getWeatherIcon(output.weather)}
-                                {Math.round(output.weather.celsiusTemp)}°C
+                                {getWeatherIcon(weather)}
+                                {Math.round(weather.celsiusTemp)}°C
                             </div>
                         )}
 
@@ -711,8 +1121,11 @@
                     hasDropdown={!!dropdown && dropdown.type !== 'cosmic'}
                     clockRef={clockRef}
                     onClose={closeDropdown}
+                    onShutdown={startShutdown}
+                    shutdownRunning={shutdownRunning}
                     resizeWindow={updateWindow}
                     barHeight={BAR_HEIGHT}
+                    onFullscreenChange={setGargantuaActive}
                 />
                 {shownDropdown && (
                     <Dropdown
@@ -724,6 +1137,9 @@
                         onExited={() => setShownDropdown(null)}
                     >
                         {shownDropdown.type === 'cpu' && <CpuDetails />}
+                        {shownDropdown.type === 'gpu' && (
+                            <GpuDetails gpus={gpu.gpus} error={gpu.error} Meter={Meter} formatBytes={formatBytes} />
+                        )}
                         {shownDropdown.type === 'memory' && <MemoryDetails memory={output.memory} />}
                         {shownDropdown.type === 'disk' && <DiskDetails disks={output.disk?.disks} />}
                         {shownDropdown.type === 'network' && (
@@ -734,6 +1150,13 @@
                         )}
                         {shownDropdown.type === 'calendar' && <CalendarDetails />}
                     </Dropdown>
+                )}
+                {blackoutMounted && (
+                    <div
+                        className={`monitor-blackout ${blackoutVisible ? 'visible' : ''}`}
+                        onClick={dismissRemoteBlackout}
+                        aria-hidden="true"
+                    />
                 )}
                 </>
             );

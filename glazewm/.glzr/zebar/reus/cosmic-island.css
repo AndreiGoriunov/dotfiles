@@ -2,6 +2,25 @@
   --island-height: 360px;
 }
 
+.monitor-blackout {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #000;
+  opacity: 0;
+  transition: opacity 360ms ease;
+}
+
+.monitor-blackout.visible {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .monitor-blackout {
+    transition: none;
+  }
+}
+
 .time-container.clock-toggle {
   border: 0;
   color: inherit;
@@ -150,6 +169,220 @@
   color: var(--fg);
   font-size: 11px;
   letter-spacing: 0.04em;
+}
+
+/* Side columns stay equal so the button is centered while Preview grows to the right. */
+.cosmic-shutdown-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.cosmic-shutdown-row > .cosmic-shutdown-button {
+  grid-column: 2;
+}
+
+.cosmic-shutdown-row > .cosmic-preview-toggle {
+  grid-column: 3;
+  justify-self: start;
+}
+
+.cosmic-shutdown-button {
+  /* Accretion-disk orange from singularity-shutdown.ps1. */
+  --tone: #ffc486;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
+  border-radius: 999px;
+  padding: 0 16px 0 5px;
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 8%), transparent 60%),
+    color-mix(in srgb, var(--tone) 12%, rgb(0 0 0 / 35%));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 10%), 0 0 0 transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  backdrop-filter: blur(6px);
+  transition: border-color 200ms ease, box-shadow 200ms ease, background 200ms ease;
+}
+
+.cosmic-shutdown-button.preview {
+  --tone: var(--primary);
+}
+
+.cosmic-shutdown-button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 15%, transparent), color-mix(in srgb, var(--tone) 55%, transparent));
+  transform: scaleX(var(--shutdown-progress, 0));
+  transform-origin: left;
+  pointer-events: none;
+}
+
+.cosmic-shutdown-icon {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  fill: none;
+  stroke-linecap: round;
+  overflow: visible;
+}
+
+.cosmic-shutdown-track {
+  stroke: color-mix(in srgb, var(--tone) 25%, transparent);
+  stroke-width: 1.5;
+}
+
+.cosmic-shutdown-ring {
+  stroke: var(--tone);
+  stroke-width: 2;
+  transform: rotate(-90deg);
+  transform-origin: center;
+  filter: drop-shadow(0 0 3px var(--tone));
+}
+
+.cosmic-shutdown-glyph {
+  stroke: var(--tone);
+  stroke-width: 2;
+}
+
+.cosmic-shutdown-button:hover:not(:disabled) {
+  border-color: var(--tone);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 0 12px color-mix(in srgb, var(--tone) 45%, transparent);
+}
+
+.cosmic-shutdown-button.holding {
+  border-color: var(--tone);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 12%),
+    0 0 calc(8px + 18px * var(--shutdown-progress, 0)) color-mix(in srgb, var(--tone) 70%, transparent);
+}
+
+.cosmic-shutdown-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.cosmic-shutdown-button:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+/* Override the global `span { cursor: default }` so labels keep the parent cursor. */
+.cosmic-shutdown-button *,
+.cosmic-preview-toggle * {
+  cursor: inherit;
+}
+
+.cosmic-shutdown-button.running .cosmic-shutdown-ring {
+  stroke-dashoffset: 0;
+}
+
+.cosmic-preview-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 6px;
+  background: rgb(0 0 0 / 25%);
+  color: var(--fg-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 200ms ease, color 200ms ease, box-shadow 200ms ease, background 200ms ease;
+}
+
+.cosmic-preview-toggle:hover {
+  border-color: color-mix(in srgb, var(--primary) 50%, transparent);
+  color: var(--fg);
+}
+
+.cosmic-preview-toggle.on {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 14%, rgb(0 0 0 / 30%));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--primary) 40%, transparent);
+  color: var(--primary);
+}
+
+.cosmic-preview-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cosmic-preview-toggle:has(.cosmic-preview-input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.cosmic-preview-eye {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cosmic-preview-eye .eye-iris {
+  fill: currentColor;
+  stroke: none;
+  filter: drop-shadow(0 0 3px currentColor);
+}
+
+.cosmic-preview-eye .eye-glint {
+  fill: rgb(255 255 255 / 85%);
+  stroke: none;
+}
+
+.cosmic-preview-text {
+  overflow: hidden;
+  max-width: 0;
+  opacity: 0;
+  white-space: nowrap;
+  transition: max-width 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease, margin 260ms ease;
+}
+
+.cosmic-preview-toggle.on .cosmic-preview-text {
+  max-width: 80px;
+  margin: 0 6px 0 6px;
+  opacity: 1;
+}
+
+.cosmic-preview-toggle:has(.cosmic-preview-input:disabled) {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cosmic-preview-text {
+    transition: none;
+  }
 }
 
 .cosmic-error {

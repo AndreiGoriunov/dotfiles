@@ -27,6 +27,22 @@
           {
             "program": "powershell",
             "argsRegex": "^-NoProfile -NonInteractive -Command 1\\.\\.300\\|%\\{\\(Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor\\|%\\{\\$_\\.Name\\+'='\\+\\$_\\.PercentProcessorTime\\}\\) -join ' ';sleep 1\\}$"
+          },
+          {
+            "program": "powershell",
+            "argsRegex": "^-NoProfile -NonInteractive -Command Add-Type -AssemblyName System\\.Runtime\\.WindowsRuntime;\\[Console\\]::OutputEncoding=\\[Text\\.Encoding\\]::UTF8;\\$f=\\[Windows\\.Storage\\.Provider\\.IStorageProviderStatusUISourceFactory,Windows\\.Storage,ContentType=WindowsRuntime\\];\\$u=\\[Windows\\.Storage\\.Provider\\.IStorageProviderStatusUISource,Windows\\.Storage,ContentType=WindowsRuntime\\];ConvertTo-Json -Compress -InputObject @\\(\\[Windows\\.Storage\\.Provider\\.StorageProviderSyncRootManager,Windows\\.Storage,ContentType=WindowsRuntime\\]::GetCurrentSyncRoots\\(\\)\\|%\\{\\$r=\\$_;\\$c=\\(Get-ItemProperty -LiteralPath \\('HKLM:\\\\SOFTWARE\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Explorer\\\\SyncRootManager\\\\'\\+\\$r\\.Id\\) -ErrorAction SilentlyContinue\\)\\.StorageProviderStatusUISourceFactory;if\\(\\$c\\)\\{try\\{\\$q=\\$u\\.GetMethod\\('GetStatusUI'\\)\\.Invoke\\(\\$f\\.GetMethod\\('GetStatusUISource'\\)\\.Invoke\\(\\[Activator\\]::CreateInstance\\(\\[type\\]::GetTypeFromCLSID\\(\\$c\\)\\),@\\(\\$r\\.Id\\)\\),@\\(\\)\\)\\.QuotaUI;if\\(\\$q\\.QuotaTotalInBytes\\)\\{@\\{id=\\$r\\.Id;name=\\$r\\.DisplayNameResource;total=\\$q\\.QuotaTotalInBytes;used=\\$q\\.QuotaUsedInBytes\\}\\}\\}catch\\{@\\{id=\\$r\\.Id;name=\\$r\\.DisplayNameResource;error=\\$_\\.Exception\\.InnerException\\.Message\\}\\}\\}\\}\\)$"
+          },
+          {
+            "program": "powershell",
+            "argsRegex": "^-NoProfile -NonInteractive -Command & \"\\$env:USERPROFILE\\\\.glzr\\\\zebar\\\\reus\\\\gpu-sampler\\.ps1\"; exit \\$LASTEXITCODE$"
+          },
+          {
+            "program": "powershell",
+            "argsRegex": "^-NoProfile -NonInteractive -Command & \"\\$env:USERPROFILE\\\\.glzr\\\\zebar\\\\reus\\\\coarse-location\\.ps1\"; exit \\$LASTEXITCODE$"
+          },
+          {
+            "program": "powershell",
+            "argsRegex": "^-NoProfile -NonInteractive -STA -Command & \"\\$env:USERPROFILE\\\\.glzr\\\\zebar\\\\reus\\\\singularity-shutdown\\.ps1\"( -Preview)?; exit \\$LASTEXITCODE$"
           }
         ]
       },

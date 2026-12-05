@@ -48,8 +48,16 @@ theme `<link>` to switch themes:
   the tacky-borders colors, with coral warnings; keeps the original bar
   background.
 
-The bar shows the C: drive summary; clicking it lists all disks. Click the
+The bar shows the C: drive summary; clicking it lists all disks plus cloud storage quotas (for example OneDrive) reported to Windows by sync providers. Click the
 network indicator for receive/transmit rates, or the date for a month calendar.
+
+The GPU indicator shows the busiest adapter's 3D load; click it for per-adapter memory use. GPU sampling is shared by all bars, and cloud quota results are cached for 60 seconds.
+
+Open the clock's Singularity panel and hold **Shut Down** for three seconds with the mouse, touch, or Space/Enter. The button fills and its power ring completes; releasing early cancels the hold. Save your work first. Press **Escape** during the animation to cancel. The sequence captures screens locally, uses gray impact frames, and dispatches a non-forced Windows shutdown only after black. Open the eye toggle (**Preview**) to run the same animation without dispatching shutdown. The black hole centers on the monitor under the cursor. The WPF renderer is compiled once and cached in `%LOCALAPPDATA%\singularity-shutdown`.
+
+Expand Gargantua to cover its monitor; bars on the other monitors show black. Click any black overlay or press **Escape** to close it. If the originating bar stops responding, the overlays clear within about six seconds.
+
+Drag across calendar days to select an inclusive range with a rounded live border and day counts. A dot marks today's date, including within a selection. Business days are Monday–Friday; holidays are not excluded. The panel expands below the calendar on selection or when clicking its chevron. Use the start/end date pickers there for ranges spanning multiple months; month navigation preserves selection. Keyboard users can select a day with Enter/Space and Shift-select another day to extend the range. Use **Clear** or click any highlighted day to reset the selection; dragging from a highlighted day starts a new range.
 
 Restart Zebar after installing new fonts.
 

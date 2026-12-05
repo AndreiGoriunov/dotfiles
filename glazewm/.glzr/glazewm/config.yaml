@@ -200,8 +200,8 @@ window_rules:
         window_process: { equals: "Taskmgr" }
       - window_title: { equals: "EY Object Spy" }
       - window_title: { equals: "Reus Auto" }
-      - window_process: { equals: "steamwebhelper"}
-        window_title: { regex: "(Список друзей|Friend List)"}
+      - window_process: { equals: "steamwebhelper" }
+        window_title: { regex: "(Список друзей|Friend List)" }
 
   # === 1 ===
   - commands: ["move --workspace 1", "focus --workspace 1"]
@@ -232,7 +232,7 @@ window_rules:
     match:
       - window_process: { regex: "SD WebUI" }
       - window_process: { regex: "Discord" }
-      - window_process: { regex: "NVIDIA\\sBroadcast"}
+      - window_process: { regex: "NVIDIA\\sBroadcast" }
 
   # === 5 ===
   - commands: ["move --workspace 5", "focus --workspace 5"]
@@ -287,25 +287,13 @@ keybindings:
 
   # Move focused window in a given direction.
   - commands: ["move --direction left"]
-    bindings: [
-        "alt+shift+h",
-        "alt+shift+left"
-      ]
+    bindings: ["alt+shift+h", "alt+shift+left"]
   - commands: ["move --direction right"]
-    bindings: [
-        "alt+shift+l",
-        "alt+shift+right"
-      ]
+    bindings: ["alt+shift+l", "alt+shift+right"]
   - commands: ["move --direction up"]
-    bindings: [
-        "alt+shift+k",
-        "alt+shift+up"
-      ]
+    bindings: ["alt+shift+k", "alt+shift+up"]
   - commands: ["move --direction down"]
-    bindings: [
-        "alt+shift+j",
-        "alt+shift+down"
-      ]
+    bindings: ["alt+shift+j", "alt+shift+down"]
 
   # Resize focused window by a percentage or pixel amount.
   - commands: ["resize --width -2%"]

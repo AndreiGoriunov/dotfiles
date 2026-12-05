@@ -484,18 +484,208 @@ function startGargantua(canvas) {
     };
 }
 
-export default function CosmicIsland({ open, hasDropdown, clockRef, onClose, resizeWindow, barHeight }) {
+const SHAKE_REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+function ShutdownButton({ disabled, running, preview, onShutdown }) {
+    const HOLD_MS = 3000;
+    const [progress, setProgress] = useState(null);
+    const holdRef = useRef(null);
+    const disabledRef = useRef(disabled);
+    const onShutdownRef = useRef(onShutdown);
+    disabledRef.current = disabled;
+    onShutdownRef.current = onShutdown;
+
+    function cancelHold(reset = true) {
+        const hold = holdRef.current;
+        if (!hold) return;
+        holdRef.current = null;
+        cancelAnimationFrame(hold.frame);
+        hold.element.style.translate = '';
+        if (hold.input === 'pointer' && hold.element.hasPointerCapture(hold.id)) {
+            hold.element.releasePointerCapture(hold.id);
+        }
+        if (reset) setProgress(null);
+    }
+
+    function startHold(input, id, element) {
+        if (disabledRef.current || holdRef.current || document.hidden) return;
+        const hold = { input, id, element, started: performance.now(), frame: 0 };
+        holdRef.current = hold;
+        setProgress(0);
+
+        function tick(now) {
+            if (holdRef.current !== hold) return;
+            if (disabledRef.current || document.hidden) {
+                cancelHold();
+                return;
+            }
+            const elapsed = now - hold.started;
+            if (elapsed >= HOLD_MS) {
+                cancelHold();
+                onShutdownRef.current();
+                return;
+            }
+            setProgress(elapsed / HOLD_MS);
+            if (!SHAKE_REDUCED.matches) {
+                // Two detuned sines per axis read as jitter; amplitude ramps up through the hold.
+                const amplitude = 0.3 + 2.7 * (elapsed / HOLD_MS) ** 1.6;
+                const x = amplitude * (0.65 * Math.sin(now * 0.061) + 0.35 * Math.sin(now * 0.097));
+                const y = amplitude * 0.6 * (0.65 * Math.sin(now * 0.073 + 0.8) + 0.35 * Math.sin(now * 0.109));
+                hold.element.style.translate = `${x.toFixed(2)}px ${y.toFixed(2)}px`;
+            }
+            hold.frame = requestAnimationFrame(tick);
+        }
+        hold.frame = requestAnimationFrame(tick);
+    }
+
+    useEffect(() => {
+        const blur = () => cancelHold();
+        const visibility = () => {
+            if (document.hidden) cancelHold();
+        };
+        const keydown = event => {
+            if (event.key === 'Escape') cancelHold();
+        };
+        window.addEventListener('blur', blur);
+        window.addEventListener('keydown', keydown);
+        document.addEventListener('visibilitychange', visibility);
+        return () => {
+            window.removeEventListener('blur', blur);
+            window.removeEventListener('keydown', keydown);
+            document.removeEventListener('visibilitychange', visibility);
+            cancelHold(false);
+        };
+    }, []);
+
+    useEffect(() => {
+        if (disabled) cancelHold();
+    }, [disabled]);
+
+    // A hold must finish in the mode it started in.
+    useEffect(() => {
+        cancelHold();
+    }, [preview]);
+
+    const action = preview ? 'preview' : 'shut down';
+
+    return h('button', {
+        type: 'button',
+        className: `cosmic-shutdown-button${progress !== null ? ' holding' : ''}${running ? ' running' : ''}${preview ? ' preview' : ''}`,
+        style: { '--shutdown-progress': progress ?? 0 },
+        disabled,
+        'aria-label': running ? (preview ? 'Preview running' : 'Shutdown animation running') : `Hold for 3 seconds to ${action}`,
+        onPointerDown: event => {
+            if (event.button !== 0 || !event.isPrimary || disabledRef.current || holdRef.current) return;
+            event.preventDefault();
+            event.currentTarget.focus();
+            startHold('pointer', event.pointerId, event.currentTarget);
+            if (holdRef.current) event.currentTarget.setPointerCapture(event.pointerId);
+        },
+        onPointerMove: event => {
+            const hold = holdRef.current;
+            if (hold?.input !== 'pointer' || hold.id !== event.pointerId) return;
+            const bounds = event.currentTarget.getBoundingClientRect();
+            if (!(event.buttons & 1) || event.clientX < bounds.left || event.clientX > bounds.right ||
+                event.clientY < bounds.top || event.clientY > bounds.bottom) {
+                cancelHold();
+            }
+        },
+        onPointerUp: event => {
+            if (event.button === 0 && holdRef.current?.input === 'pointer' && holdRef.current.id === event.pointerId) {
+                cancelHold();
+            }
+        },
+        onPointerCancel: event => {
+            if (holdRef.current?.input === 'pointer' && holdRef.current.id === event.pointerId) cancelHold();
+        },
+        onPointerLeave: event => {
+            if (holdRef.current?.input === 'pointer' && holdRef.current.id === event.pointerId) cancelHold();
+        },
+        onLostPointerCapture: event => {
+            if (holdRef.current?.input === 'pointer' && holdRef.current.id === event.pointerId) cancelHold();
+        },
+        onKeyDown: event => {
+            if (event.key !== ' ' && event.key !== 'Enter') return;
+            event.preventDefault();
+            if (!event.repeat) startHold('keyboard', event.key, event.currentTarget);
+        },
+        onKeyUp: event => {
+            if (event.key !== ' ' && event.key !== 'Enter') return;
+            event.preventDefault();
+            if (holdRef.current?.input === 'keyboard' && holdRef.current.id === event.key) cancelHold();
+        },
+        onBlur: () => cancelHold(),
+    },
+        h('svg', { className: 'cosmic-shutdown-icon', viewBox: '0 0 24 24', 'aria-hidden': true },
+            h('circle', { className: 'cosmic-shutdown-track', cx: 12, cy: 12, r: 10.5 }),
+            h('circle', {
+                className: 'cosmic-shutdown-ring',
+                cx: 12, cy: 12, r: 10.5,
+                pathLength: 1,
+                strokeDasharray: 1,
+                strokeDashoffset: 1 - (progress ?? 0),
+            }),
+            h('path', { className: 'cosmic-shutdown-glyph', d: 'M12 5.5v6M7.8 7.6a6 6 0 1 0 8.4 0' }),
+        ),
+        h('span', { className: 'cosmic-shutdown-label' }, 'Shut Down'),
+    );
+}
+
+function PreviewToggle({ checked, disabled, onChange }) {
+    return h('label', { className: `cosmic-preview-toggle${checked ? ' on' : ''}`, title: 'Preview only (no shutdown)' },
+        h('input', {
+            type: 'checkbox',
+            className: 'cosmic-preview-input',
+            checked,
+            disabled,
+            'aria-label': 'Preview only (no shutdown)',
+            onChange: event => onChange(event.currentTarget.checked),
+        }),
+        h('svg', { className: 'cosmic-preview-eye', viewBox: '0 0 24 24', 'aria-hidden': true },
+            checked
+                ? h(React.Fragment, null,
+                    h('path', { className: 'eye-lid', d: 'M2.5 12C5 7.5 8.3 5.5 12 5.5s7 2 9.5 6.5c-2.5 4.5-5.8 6.5-9.5 6.5S5 16.5 2.5 12Z' }),
+                    h('circle', { className: 'eye-iris', cx: 12, cy: 12, r: 3.4 }),
+                    h('circle', { className: 'eye-glint', cx: 13.2, cy: 10.8, r: 0.9 }),
+                )
+                : h(React.Fragment, null,
+                    h('path', { className: 'eye-lid', d: 'M2.5 10.5C5 14.5 8.3 16 12 16s7-1.5 9.5-5.5' }),
+                    h('path', { className: 'eye-lash', d: 'M5.2 13.6 3.8 15.6M9 15.5l-.6 2.3M15 15.5l.6 2.3M18.8 13.6l1.4 2' }),
+                ),
+        ),
+        h('span', { className: 'cosmic-preview-text', 'aria-hidden': true }, 'Preview'),
+    );
+}
+
+export default function CosmicIsland({
+    open,
+    hasDropdown,
+    clockRef,
+    onClose,
+    onShutdown,
+    shutdownRunning,
+    resizeWindow,
+    barHeight,
+    onFullscreenChange,
+}) {
     const [present, setPresent] = useState(false);
     const [expanded, setExpanded] = useState(false);
     const [geometry, setGeometry] = useState(null);
     const [error, setError] = useState(null);
     const [fullScreen, setFullScreen] = useState(false);
     const [displayFullScreen, setDisplayFullScreen] = useState(false);
+    const [preview, setPreview] = useState(false);
     const canvasRef = useRef(null);
     const presentRef = useRef(false);
     const onCloseRef = useRef(onClose);
+    const shutdownRunningRef = useRef(shutdownRunning);
     const fullScreenRef = useRef(false);
     onCloseRef.current = onClose;
+    shutdownRunningRef.current = shutdownRunning;
+
+    useEffect(() => {
+        onFullscreenChange(open && !hasDropdown && fullScreen);
+    }, [open, hasDropdown, fullScreen, onFullscreenChange]);
 
     useEffect(() => {
         let cancelled = false;
@@ -566,13 +756,16 @@ export default function CosmicIsland({ open, hasDropdown, clockRef, onClose, res
     useEffect(() => {
         if (!present) return;
         const close = () => onCloseRef.current();
-        const keydown = event => {
-            if (event.key === 'Escape') close();
+        const blur = () => {
+            if (!shutdownRunningRef.current) close();
         };
-        window.addEventListener('blur', close);
+        const keydown = event => {
+            if (event.key === 'Escape' && !shutdownRunningRef.current) close();
+        };
+        window.addEventListener('blur', blur);
         window.addEventListener('keydown', keydown);
         return () => {
-            window.removeEventListener('blur', close);
+            window.removeEventListener('blur', blur);
             window.removeEventListener('keydown', keydown);
         };
     }, [present]);
@@ -625,6 +818,24 @@ export default function CosmicIsland({ open, hasDropdown, clockRef, onClose, res
                     h('footer', { className: 'cosmic-footer' },
                         h('span', { className: 'cosmic-status' }, 'LIVE ORBIT'),
                         h('p', null, 'Time bends. Take a breath.'),
+                        h('div', { className: 'cosmic-shutdown-row' },
+                            h(ShutdownButton, {
+                                disabled: shutdownRunning || !open || hasDropdown,
+                                running: shutdownRunning,
+                                preview,
+                                onShutdown: () => {
+                                    shutdownRunningRef.current = true;
+                                    onShutdown({ preview });
+                                    // The helper process is owned by the bar, so closing keeps it running.
+                                    onCloseRef.current();
+                                },
+                            }),
+                            h(PreviewToggle, {
+                                checked: preview,
+                                disabled: shutdownRunning,
+                                onChange: setPreview,
+                            }),
+                        ),
                     ),
                 ),
             ),

@@ -9,3 +9,4 @@ glazewm/.glzr/autotile/auto_tiler_stats.json
 
 /output/
 /input/
+*.sock
