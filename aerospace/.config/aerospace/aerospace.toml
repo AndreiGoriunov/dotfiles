@@ -225,3 +225,7 @@ run = ['move-node-to-workspace 4', 'workspace 4']
 [[on-window-detected]]
 if.app-id = "com.apple.dt.Xcode"
 run = ['move-node-to-workspace 3', 'workspace 3']
+
+[[on-window-detected]]  # FinderCue popup caused the tiled finder to enter a loop of resizing
+if.app-id = "com.apple.finder"
+run = 'layout floating'
