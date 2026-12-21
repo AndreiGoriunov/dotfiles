@@ -1,12 +1,24 @@
+# OS metadata
+.DS_Store
+Thumbs.db
+[Dd]esktop.ini
+
+# Runtime files
 *.log
-
-glazewm/zebar/.marketplace
-
-glazewm/.glzr/autotile/.venv
-glazewm/.glzr/autotile/__pycache__
-glazewm/.glzr/autotile/.pytest_cache
-glazewm/.glzr/autotile/auto_tiler_stats.json
-
-/output/
-/input/
+*.log.[0-9]*
 *.sock
+
+# Python environments and caches
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# GlazeWM and Zebar
+/glazewm/.glzr/zebar/.marketplace/
+/glazewm/.glzr/autotile/auto_tiler_stats.json
+
+# Git change transfers
+/input/
+/output/
