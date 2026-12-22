@@ -13,6 +13,8 @@ enable_ipc_server: True
 #   - Legacy: A simpler, more limited renderer. Available in v0.1.0 and above.
 #
 # NOTE: Performance between the two may vary system-to-system. Choose whichever works best.
+# Legacy avoids V2's DirectComposition hookup, which can freeze the whole desktop on hybrid
+# Intel+NVIDIA laptops after sleep/monitor changes (luke-you/tacky-borders#29).
 rendering_backend: V2
 
 # Global configuration options
