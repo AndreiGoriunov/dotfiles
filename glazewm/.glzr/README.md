@@ -31,6 +31,12 @@ glazewm.exe start --config="C:\path\to\config-work.yaml"
 tacky-borders from GlazeWM. GlazeWM owns both: startup replaces running
 instances, and shutdown stops every instance from their configured executables.
 
+Temporary workaround for [zebar#285](https://github.com/glzr-io/zebar/issues/285)
+(fixed on master, not in 3.3.1): the script also kills Zebar's child processes
+(WebView2 and widget helpers such as `gpu-sampler.ps1`) and waits for port 6124
+to free, so Zebar restarts cleanly after `alt+shift+e`. Remove it once a release
+containing the fix is installed.
+
 ## Zebar Colors
 
 Colors are generic palette roles in the `:root` block of
@@ -64,6 +70,7 @@ Restart Zebar after installing new fonts.
 ## tacky-borders
 
 Config lives at [.glzr/tacky-borders/config.yaml](.glzr/tacky-borders/config.yaml).
+It uses the Legacy rendering backend; see the [desktop freeze investigation](.glzr/tacky-borders/README.md) for why.
 `companions.ps1` sets `TACKY_BORDERS_CONFIG_HOME` before starting tacky-borders.
 Set the variable in the shell before running CLI commands:
 
