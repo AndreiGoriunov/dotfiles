@@ -22,3 +22,6 @@ __pycache__/
 # Git change transfers
 /input/
 /output/
+
+agents/.agents/skills/openspec*
+agents/.agents/.skill-lock.json
